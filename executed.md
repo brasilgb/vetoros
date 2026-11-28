@@ -1,143 +1,109 @@
-# VETOROS-PERFORMANCE-OS-04: resultado da execução
+# Merge da abrasil-auth-ux-03 na main: resultado da execução
 
-Data: 13/11/2026
+Data: 15/11/2026
 SHA-256 de `correio.md`: `9ba31e6ca39c1e3d09c0c8c255d876d69f3eab73286b9e28b9c0afe3ccf021ef`
 
-O `correio.md` mudou desde a execução anterior. A anterior era a PERFORMANCE-OS-03 (SHA `02c9bfe2…`); a atual é a PERFORMANCE-OS-04, remoção da consulta pública de OS. Este arquivo foi limpo e substituído pelo resultado desta execução.
+O `correio.md` **não mudou**: continua sendo a VETOROS-PERFORMANCE-OS-04 (remoção da consulta pública de OS), já executada em 13/11. Esta execução não veio do correio; foi pedida diretamente: concluir a remoção do portal na branch `abrasil-auth-ux-03`, commitar, enviar, fazer o merge na `main` e publicar. O relatório anterior (OS-04) foi substituído por este; o detalhe dele continua em `docs/VETOROS-PERFORMANCE-OS-04.md`.
 
 ## Resultado
 
-**Implementado e validado localmente. Sem commit, push ou deploy**, que dependem de autorização explícita. A VPS não foi acessada.
+**Código integrado e enviado ao GitHub. Deploy NÃO executado**: a máquina de trabalho não tem acesso SSH à VPS. A produção continua na versão anterior.
 
-## O que foi feito
+| Etapa | Estado |
+| --- | --- |
+| Conclusão da remoção do portal na branch | Feita, commit `57c34d72` |
+| Push da `abrasil-auth-ux-03` | Feito |
+| Merge na `main` | Feito, commit `476e6a2a` |
+| Push da `main` | Feito |
+| Deploy na VPS | Pendente (sem acesso) |
+| Limpeza de imports no `EventServiceProvider` | Feita no working tree, **ainda sem commit** |
 
-- **Consulta pública desativada.**
-  - As 11 rotas `/os/{token}/...` foram substituídas por uma página estática com **HTTP 410**. Ela trata acompanhamento, chave, orçamento, aviso, retirada, recibos, comprovantes, PDF da NFS-e e feedback.
-  - A página não consulta o banco e não mostra dados.
-  - Foram removidos `OsController`, `PublicOrderPresenter` e as páginas `serviceorders/*`.
-- **Chave pública removida.**
-  - Sem geração na criação da OS (formulário e contratos), sem bcrypt, sem HMAC e sem decifrar por linha.
-  - Saíram a regeneração por administrador, o comando de backfill da OS-03, a auditoria da chave e a opção "Solicitar chave de acesso".
-- **Links removidos:**
-  - item "Acompanhamento público" na listagem;
-  - botão nos follow-ups;
-  - diálogo "Acesso do cliente" na edição;
-  - recibo impresso e PDF;
-  - cinco e-mails.
-- **`{{ link_os }}`:**
-  - Saiu dos templates padrão, do seeder e da tela de templates.
-  - Templates já salvos pelos tenants não foram alterados: no envio, servidor e navegador descartam a linha que contém o link.
-  - As demais variáveis continuam iguais.
-- **NFS-e da OS:** o link passou a usar a rota autenticada. Uma migration reescreve os links antigos gravados.
-- **Mantido:**
-  - criação, edição, listagem e status de OS;
-  - orçamento com versões e aprovação interna;
-  - mensagens manuais de WhatsApp e e-mail;
-  - histórico, auditoria e multi-tenant;
-  - autenticação;
-  - URLs assinadas de fotos e assinatura e links assinados de NFS-e de contrato e SaaS.
+## Auditoria
 
-## Banco de dados
+- **Trabalho encontrado na branch:** 52 arquivos não commitados removendo o portal público da OS (rotas `/os/{token}`, `OsController`, páginas `serviceorders`, chave de acesso, eventos de confirmação do cliente).
+- **Duplicidade descoberta no merge:** a `main` já havia removido a consulta pública em 13/11 (commit `b39229f0`, OS-04), com implementação própria. As duas linhas divergiram em 24/10 e refizeram em paralelo a remoção do portal, a orientação de `identificador_invalido` da Efí e os textos dos modelos de WhatsApp. O merge direto gerou 25 arquivos em conflito.
+- **Suíte antes dos ajustes na branch:** 857 passando e 9 falhando, todas com "O campo técnico é obrigatório." (regra de `OrderRequest`, sem relação com o portal).
 
-- **Migration da OS-03:** reescrita para criar só o índice `(tenant_id, id)`. A coluna `public_access_key_check` não é mais criada e **o backfill não foi executado**.
-- **Nova migration `repoint_order_fiscal_document_urls`:** só reescreve URL. Nenhum dado foi apagado.
-- **Remoção planejada, não executada:** `orders.public_access_key`, `orders.public_access_key_hash`, `others.public_order_access_key_required` e, em duas fases, `orders.tracking_token`. O plano está na seção 3 do relatório.
+## Decisões
+
+1. **Conflitos resolvidos a favor da `main`** em todos os trechos conflitantes (`-X ours`), por ser a versão já validada na OS-04. Ficaram da `main`:
+   - `/os/*` respondendo HTTP 410 com página estática;
+   - `withoutRemovedPlaceholders` para descartar linhas com `{{ link_os }}`;
+   - textos dos modelos de WhatsApp e dos e-mails;
+   - tela de verificações da Efí (`verifications`);
+   - `correio.md` e `executed.md`.
+2. **Mantido o que só existia na branch:** login e cadastro padronizados (ABRASIL-AUTH-UX), validação de telefone do WhatsApp (`isValidWhatsappPhone`), envio da fatura SaaS após o pagamento, aviso com foco no primeiro campo inválido na edição da OS.
+3. **Textos da branch descartados:** as mensagens ao cliente escritas na branch (por exemplo "Responda com uma nota de 1 a 5") não entraram; valem as da `main`.
+4. **Teste descartado:** `tests/Feature/RemovedOrderPortalTest.php` esperava 404 onde a `main` responde 410. O caso já é coberto por `OrderPerformanceOs04Test`.
+5. **Colunas legadas mantidas** no banco, por decisão explícita: `tracking_token`, `public_access_key`, `public_access_key_hash`, `public_order_access_key_required`.
+6. **Regra do técnico inalterada:** os 9 testes foram corrigidos enviando um técnico nos payloads, sem mexer em `OrderRequest`.
+
+## O que foi alterado
+
+Na branch, antes do commit `57c34d72`:
+
+- `resources/js/pages/app/orders/edit-order.tsx`: fechamento de um `<div>` que impedia a compilação.
+- `app/Http/Controllers/App/ReportController.php` e `TechnicianScheduleController.php`: `tracking_token` retirado dos dados enviados às telas.
+- `database/seeders/DatabaseSeeder.php`: modelo padrão de WhatsApp sem `{{ link_os }}`.
+- `tests/Feature/App/FinancialIntegrityClosureTest.php`, `OrderCommunicationTest.php`, `OrderFinancialClosureTest.php`, `OrderFinancialIntegrityTest.php`: payloads com técnico.
+- Pint em `EventServiceProvider.php`, `OrderBudgetService.php`, `IntelHomologationTest.php` e `OrderBudgetVersioningTest.php`.
+
+No merge (`476e6a2a`):
+
+- `resources/js/pages/app/orders/edit-order.tsx`: import de `toastWarning` recolocado.
+- `resources/js/components/WhatsAppButtonProps.tsx`: import de `isValidWhatsappPhone` recolocado.
+- `tests/Feature/App/OrderControllerTest.php`: texto esperado alinhado ao da `main` ("salva na ordem").
+- `tests/Feature/RemovedOrderPortalTest.php`: removido.
+
+Depois do merge, ainda sem commit:
+
+- `app/Providers/EventServiceProvider.php`: removidos seis `use` de eventos e listeners do portal cujos arquivos não existem mais. Eram imports sem uso, sem mapeamento de evento; não causavam erro.
+
+O merge também entregou parte da limpeza que a OS-04 deixou como pendência: saíram os eventos e listeners de ações do cliente, `OrderBudgetService::respondAsCustomer` e `OrderStatusService::recordCustomerAction`.
 
 ## Testes
 
-- **Suíte completa:** 884 aprovados, 1 ignorado e 0 falhas.
-  - Há 6 testes novos em `OrderPerformanceOs04Test`, e criar, listar e abrir OS são verificados sem nenhum bcrypt.
-  - Os testes que só exercitavam o portal ou a chave foram removidos.
-  - Os fluxos de orçamento, entrega e NFS-e foram adaptados ao fluxo interno.
-- **Demais verificações:** types, build e Pint aprovados. ESLint sem problemas novos (mesma contagem do `HEAD`).
+Sobre o resultado final (merge mais a limpeza de imports):
 
-## Desempenho
+- `php artisan test`: **902 passaram, 1 ignorado, 0 falhas** (6.159 asserções).
+- `npx tsc --noEmit`: **0 erros**.
+- `npm run build`: **concluído**.
+- `php artisan event:list` e `php artisan route:list`: carregam sem erro (457 rotas).
+- `php scripts/security/secret-guard.php staged`: nada encontrado, nos dois commits.
+- `npm run test:js`: **não executou**. O pacote `tsx` não está instalado neste checkout (`ERR_MODULE_NOT_FOUND`).
+- Pint: os arquivos PHP alterados nesta execução passam; `CustomerController.php` e `ScheduleController.php` têm apontamentos de estilo anteriores.
+- PHPStan: não executado (`vendor/bin/phpstan` não está instalado neste checkout).
+- Não houve teste em navegador nem contra WAHA, Efí ou Spedy reais.
 
-Mesmo ambiente de carga da OS-03: 50 tenants, 202 mil OS e 10 workers.
+## Deploy pendente
 
-- **Criar OS, 1 usuário:** p50 caiu de **~300 ms para 35 ms**; a remoção do bcrypt confirmou o ganho.
-- **Criar OS, p95 com carga:** caiu de 536–1.727 ms para **81–532 ms**.
-- **50 tenants × 50 usuários:** a listagem caiu de 4.039 para 804 ms de p95, a abertura de 1.536 para 426 ms e o formulário de 1.357 para 326 ms.
-- **Criação concorrente:** 1.832 OS em 30 s, com 0 erros e 0 números duplicados.
-- **Listagem e abertura com 1 usuário:** ficaram na faixa da OS-03.
-# VETOROS-NFSE-09.4 — resultado da execução
+A VPS não foi acessada: não há chave SSH nem host configurado nesta máquina. Passos previstos, no diretório da stack na VPS:
 
-Data: 30/10/2026 (UTC).
-Correio executado: SHA-256 `fc9d64890d93e2bf86cc8ff0d697192b365328617ee484a17c78d74c4a97a12c`.
+1. Backup verificável do banco `vetoros`.
+2. Atualizar `gateway/vetoros` para a `main` (`476e6a2a` ou posterior).
+3. `docker compose build vetoros` e `php artisan migrate --force`.
+4. Recriar `vetoros`, `vetoros-worker` e `vetoros-scheduler` e recarregar o Nginx.
 
-## Resultado
+Migrations novas desde 24/10, que rodam se ainda não estiverem aplicadas em produção:
 
-O correio mudou de NFSE-09.3 para NFSE-09.4. As alterações fiscais anteriores foram revisadas, complementadas, testadas, commitadas e implantadas. O diagnóstico ganhou consulta de leitura no rootAdmin. **E1235 continua sem causa comprovada e não está resolvido.** O envio que explica E0617 foi corrigido no código; a aceitação fiscal não foi validada por emissão real.
+- `2026_10_27_000000_add_availability_to_plans`
+- `2026_10_29_110000_add_nfse_numbering_to_fiscal_settings_table`
+- `2026_11_13_100000_add_tenant_id_id_index_to_orders`
+- `2026_11_13_110000_repoint_order_fiscal_document_urls`
 
-Nenhuma nota foi emitida, reemitida ou cancelada e nenhuma configuração ou numeração fiscal foi alterada na Spedy nesta execução. Alterações de pedidos que já estavam no workspace foram preservadas e ficaram fora do commit e da imagem.
+Não foi conferido o nome do serviço do MySQL nem o do banco no `docker-compose.yml` de produção.
 
-## Diagnóstico em produção
+## Pendências
 
-- A documentação oficial confirma `GET /v1/companies/{id}/settings`, autenticado por `X-Api-Key`. As consultas reais utilizaram a chave titular já existente no backend, sem exibi-la.
-- Para o vínculo do tenant 9, antes e depois do deploy: HTTP 200, `serviceInvoice.nextNumber = null`, série `3`, ambiente `production`, emissão `annfs`. Localmente: próximo número `1`, confirmação de numeração em `2026-10-30T11:03:23Z`. A API aceita a autenticação existente, mas não fornece um contador utilizável para esse vínculo.
-- O número local é o último número definido, não um contador que acompanha cada emissão. Não foi usado como prova do número remoto atual.
-- Documento 15, rejeitado em `2026-10-30T11:39:30Z`: E1235 informa expressamente `nDPS = 0`. O payload armazenado não envia `number`, `nDPS` nem `nextNumber`. Portanto o zero surge na composição da DPS fora desse payload do VetorOS. **Não foi possível comprovar por que a Spedy usa zero, nem atribuir isso a uma sincronização específica.**
-- Não foi enviada configuração de teste para investigar o efeito de omitir `nextNumber`, porque isso poderia alterar a numeração fiscal, o que está proibido pelo correio. É necessário esclarecer com a Spedy por que o GET retorna `null` após uma confirmação local anterior e por que a DPS foi composta com zero. Nenhuma mensagem foi enviada ao suporte.
-
-1. **Confirmar com o negócio o impacto para o cliente final.** O cliente não acompanha mais a OS pela internet, não aprova orçamento nem avalia o atendimento pelo link, e não baixa recibos ou NFS-e. Tudo isso passa a ser registrado pela equipe, e não há mais canal de nota do cliente.
-2. **Autorizar commit e deploy.** A ordem é:
-   1. Rodar as migrations.
-   2. Publicar o código.
-   3. Reiniciar o `vetoros-worker`.
-
-   A OS-03 deve ir junto com esta etapa.
-3. **Migration posterior** de remoção das colunas legadas, depois que esta versão estiver estável em produção.
-4. **Limpeza posterior do código que ficou sem uso:**
-   - `OrderBudgetService::respondAsCustomer`;
-   - `OrderStatusService::recordCustomerAction`;
-   - os eventos e listeners de ações do cliente.
-5. **Pendências que vêm da OS-03:**
+1. **Executar o deploy** na VPS, conforme a seção acima.
+2. **Commitar e enviar** a limpeza de imports do `EventServiceProvider`.
+3. **Instalar `tsx`** para os testes de `tests/js` voltarem a rodar; `isValidWhatsappPhone` segue sem teste próprio no frontend.
+4. **Migration de remoção das colunas legadas**, quando esta versão estiver estável em produção. A OS nova ainda grava `tracking_token`.
+5. **Avaliação do cliente:** sem o portal, não há canal para o cliente registrar a nota; o registro é manual pela equipe.
+6. **Homologação real** de WhatsApp (WAHA) com celular válido, fixo, número sem WhatsApp e sessão desconectada, pendente desde a VETOROS-WHATSAPP-01.
+7. **Pendências herdadas da OS-03 e da OS-04:**
    - rotacionar a senha do banco exposta no histórico do Git;
    - medir o buffer pool do MySQL na VPS;
-   - confirmar p50 e p95 em produção.
-6. **Remover o banco local de carga, se quiser:** `DROP DATABASE vetoros_perf_os03`. Ele recebeu as migrations desta etapa e cerca de 2,6 mil OS de teste.
-
-Relatório completo: `docs/VETOROS-PERFORMANCE-OS-04.md`.
-## E0617, analisado separadamente
-
-- Documento 14: alíquota enviada `2,5`; a rejeição diz que não é permitido informar alíquota quando o prestador não é optante do Simples Nacional, na competência e no município descritos pelo retorno.
-- Cadastro local: regime `3`; cadastro remoto consultado: `regimeNormal`. Assim, o problema observado não é uma divergência entre esses dois cadastros.
-- Documento 15 enviou alíquota `0`, mostrando que zerar ainda envia o campo. Essa tentativa parou em E1235, portanto não prova aceitação da tributação.
-- Corrigido o builder compartilhado por OS, contratos e notas avulsas: no modo nacional com regime normal, omite `total.issRate`. Os demais modos/regimes mantêm o comportamento anterior. O contrato da Spedy admite esse campo opcional/nulo. Cobertura de regressão verifica a omissão no pedido de emissão.
-- Não houve alteração do regime fiscal da empresa. A validação fiscal definitiva permanece pendente de uma emissão especificamente autorizada.
-
-## Implementação
-
-- Preservadas a migration e a proteção da NFSE-09.3: contador remoto conhecido igual a zero bloqueia a emissão, inclusive automática. Uma resposta sem contador não libera esse bloqueio nem renova a data da observação anterior.
-- Adicionado `SpedyClient::getCompanySettings` e serviço `checkNfseNumbering`, usando somente GET. Contador ausente gera mensagem explícita, sem inventar valor.
-- Nova ação rootAdmin `admin.fiscal.companies.check-numbering`, protegida pelo grupo rootAdmin e limite de requisições, com auditoria em caso de sucesso.
-- Aba Spedy mostra o número local como histórico, o último contador remoto e a data da observação. Aviso explícito explica que emissões posteriores podem alterar o contador. Botão “Consultar contador da DPS” obtém um novo retrato quando a API fornece o valor.
-- Testes novos verificam consulta GET com chave titular, preservação do histórico quando a API retorna null e omissão do ISS no regime normal nacional.
-
-## Validação
-
-- Suíte PHP completa final: **934 testes passaram, 6492 assertions**. SQLite em memória, credenciais operacionais vazias, HTTP simulado. Permanecem avisos de metadados legados do PHPUnit.
-- JavaScript: `npm run test:js` passou, 6 testes.
-- TypeScript: `npm run types` passou.
-- Frontend: `npm run build` passou; build Docker do commit também passou. Aviso de tamanho de chunks permanece.
-- Pint e `git diff --check`: passaram.
-- Chromium/Playwright: renderização real da página rootAdmin produzida pelo Laravel com usuário e empresa sintéticos; diálogo Configurações e aba Spedy abertos; histórico, zero, data e botão conferidos; nenhum erro JavaScript. Evidência: `docs/nfse094/rootadmin.png`. Essa validação foi local com dados de teste, não uma sessão autenticada na produção.
-- Logs de testes e tipos em `docs/nfse094/`.
-
-## Backup, commit e deploy
-
-- Backup consistente do banco antes da migration: `backups/nfse094/production-before.sql`, cerca de 16 MB, permissão 0600, fora do git. SHA-256: `766b7c240c507bb1aa34e5318f2ae31025b6290c5dc5ef82e5dc1b7c5e3ffacc`.
-- Commit de código: `b16b9e8824876adf89267a4a8c10ba38c25d18f3`, enviado e confirmado no origin, branch `fix/efi-identificador-invalido`.
-- Contexto Docker gerado por `git archive` desse commit, sem alterações locais de pedidos nem arquivos de ambiente do workspace.
-- Imagem: `vetoros:deploy-nfse094-b16b9e88`; ID `sha256:3a4a67e2414bc8869c173e8e1715436112a79ed6578fe0811ff2f329b7811692`.
-- Preservada a imagem anterior como `vetoros:rollback-before-nfse094`. A configuração existente do Compose foi mantida; seu tag `vetoros:deploy-nfse-20261030` aponta agora para a imagem nova.
-- Aplicada somente a migration `2026_10_30_100000_add_spedy_numbering_check_to_fiscal_settings_table`, confirmada no lote 41. Ela adiciona campos de diagnóstico, sem alterar numeração.
-- Web, worker e scheduler recriados e **healthy**. Nova rota presente no cache. `https://vetoros.com.br/up`: HTTP 200.
-- Consulta GET após o deploy confirmou a preservação da configuração: local `1`, remoto `null`, série `3`.
-
-## Pendências reais
-
-1. Obter explicação da Spedy para o contador nulo e a geração de `nDPS = 0`; corrigir a origem somente quando comprovada. Não presumir que sincronizar novamente ou copiar o número local seja seguro.
-2. Confirmar a aceitação fiscal da omissão de ISS e da correção futura de numeração quando houver autorização específica para emissão real.
-
-Fontes oficiais consultadas: [obter configurações](https://docs.spedy.com.br/api-reference/empresas/obter-configura%C3%A7%C3%B5es), [alterar configurações](https://docs.spedy.com.br/api-reference/empresas/alterar-configura%C3%A7%C3%B5es), [OpenAPI](https://docs.spedy.com.br/openapi/v1.json).
+   - confirmar p50 e p95 em produção;
+   - remover o banco local de carga `vetoros_perf_os03`, se não for mais usado.
+8. **Branch `abrasil-auth-ux-03`:** continua existindo, local e no GitHub; pode ser apagada depois do deploy.
