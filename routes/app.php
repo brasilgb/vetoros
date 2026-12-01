@@ -42,6 +42,7 @@ use App\Http\Controllers\App\TenantImprovementRequestController;
 use App\Http\Controllers\App\UserController;
 use App\Http\Controllers\App\WhatsappConnectionController;
 use App\Http\Controllers\App\WhatsappMessageController;
+use App\Http\Controllers\HelpAssistantController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
@@ -190,5 +191,9 @@ Route::post('/cashier/{cashSession}/close', [CashSessionController::class, 'clos
 Route::get('/reports/visualizar', [ReportController::class, 'preview'])->name('reports.preview');
 Route::resource('/reports', ReportController::class);
 
+// VETORML-13: assistente do manual (desligado por padrão). Antes de /ajuda/{slug}.
+Route::get('/ajuda/assistente/status', [HelpAssistantController::class, 'status'])->middleware('throttle:60,1')->name('help-assistant.status');
+Route::post('/ajuda/assistente', [HelpAssistantController::class, 'ask'])->middleware('throttle:20,1')->name('help-assistant.ask');
+Route::post('/ajuda/assistente/avaliacao', [HelpAssistantController::class, 'feedback'])->middleware('throttle:30,1')->name('help-assistant.feedback');
 Route::get('/ajuda', [HelpTopicController::class, 'index'])->name('help-topics.index');
 Route::get('/ajuda/{slug}', [HelpTopicController::class, 'show'])->name('help-topics.show');

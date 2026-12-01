@@ -82,4 +82,35 @@ return [
             'phone' => env('SPEDY_TECH_RESPONSIBLE_PHONE'),
         ],
     ],
+
+    // VETORML-13: sincronização do manual com a base de conhecimento do VetorML (outbox + fila). Credencial própria
+    // (knowledge:manage + knowledge:write + knowledge:read) em arquivo. Desligado por padrão.
+    'vetorml_knowledge' => [
+        'enabled' => (bool) env('VETORML_KNOWLEDGE_SYNC_ENABLED', false),
+        'application' => env('VETORML_KNOWLEDGE_APPLICATION', 'vetoros'),
+        'document' => env('VETORML_KNOWLEDGE_DOCUMENT', 'vetoros-manual'),
+        'url' => env('VETORML_KNOWLEDGE_URL'),
+        'token_file' => env('VETORML_KNOWLEDGE_TOKEN_FILE'),
+        'token' => env('VETORML_KNOWLEDGE_TOKEN'),
+        'tenant' => env('VETORML_KNOWLEDGE_TENANT', 'platform'),
+        'base_id' => env('VETORML_KNOWLEDGE_BASE_ID'),
+        'language' => env('VETORML_KNOWLEDGE_LANGUAGE', 'pt-BR'),
+        'timeout' => (int) env('VETORML_KNOWLEDGE_TIMEOUT', 10),
+        'max_attempts' => (int) env('VETORML_KNOWLEDGE_MAX_ATTEMPTS', 12),
+        'retention_days' => (int) env('VETORML_KNOWLEDGE_RETENTION_DAYS', 30),
+    ],
+
+    // VETORML-13: assistente do manual. Credencial própria só de leitura (knowledge:search). Desligado por padrão;
+    // VETORML_ASSISTANT_TENANTS (ids separados por vírgula) limita a liberação gradual, vazio = todos.
+    'vetorml_assistant' => [
+        'enabled' => (bool) env('VETORML_ASSISTANT_ENABLED', false),
+        'url' => env('VETORML_ASSISTANT_URL', env('VETORML_KNOWLEDGE_URL')),
+        'token_file' => env('VETORML_ASSISTANT_TOKEN_FILE'),
+        'token' => env('VETORML_ASSISTANT_TOKEN'),
+        'tenant' => env('VETORML_ASSISTANT_TENANT', 'platform'),
+        'base_id' => env('VETORML_ASSISTANT_BASE_ID', env('VETORML_KNOWLEDGE_BASE_ID')),
+        'tenants' => env('VETORML_ASSISTANT_TENANTS', ''),
+        'timeout' => (int) env('VETORML_ASSISTANT_TIMEOUT', 4),
+        'cache_seconds' => (int) env('VETORML_ASSISTANT_CACHE_SECONDS', 600),
+    ],
 ];

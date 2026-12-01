@@ -1,7 +1,8 @@
+import { HelpAssistantView, isQuestion, useHelpAssistant } from '@/components/help-assistant';
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from '@/components/ui/command';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import axios from 'axios';
-import { BookOpenText, Loader2Icon, Search } from 'lucide-react';
+import { BookOpenText, Loader2Icon, Search, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from './ui/button';
@@ -24,6 +25,9 @@ export default function HelpSearch() {
     const [selected, setSelected] = useState<HelpTopicContent | null>(null);
     const [sheetOpen, setSheetOpen] = useState(false);
     const [loadingTopic, setLoadingTopic] = useState(false);
+    const [query, setQuery] = useState('');
+    const assistant = useHelpAssistant(open);
+    const canAsk = assistant.available && isQuestion(query);
 
     useEffect(() => {
         axios
@@ -58,7 +62,17 @@ export default function HelpSearch() {
         return Array.from(map.entries());
     }, [topics]);
 
+    const askAssistant = () => {
+        const question = query.trim();
+        setOpen(false);
+        setSelected(null);
+        setSheetOpen(true);
+        void assistant.ask(question);
+    };
+
     const selectTopic = async (slug: string) => {
+        assistant.reset();
+        setSelected(null);
         setOpen(false);
         setLoadingTopic(true);
         setSheetOpen(true);
@@ -83,9 +97,17 @@ export default function HelpSearch() {
             </Button>
 
             <CommandDialog open={open} onOpenChange={setOpen} title="Buscar ajuda" description="Pesquise tópicos do manual do VetorOS">
-                <CommandInput placeholder="Digite para buscar um tópico do manual..." />
+                <CommandInput placeholder="Busque um tópico ou faça uma pergunta..." value={query} onValueChange={setQuery} />
                 <CommandList>
                     <CommandEmpty>Nenhum tópico encontrado.</CommandEmpty>
+                    {canAsk && (
+                        <CommandGroup heading="Assistente">
+                            <CommandItem forceMount value={`assistente ${query}`} onSelect={askAssistant} className="min-h-10">
+                                <Sparkles className="text-primary" />
+                                <span className="truncate">Perguntar ao assistente: “{query.trim()}”</span>
+                            </CommandItem>
+                        </CommandGroup>
+                    )}
                     {groups.map(([category, items]) => (
                         <CommandGroup key={category} heading={category}>
                             {items.map((topic) => (
@@ -102,10 +124,23 @@ export default function HelpSearch() {
             <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
                 <SheetContent side="right" className="flex w-full flex-col gap-0 sm:max-w-lg">
                     <SheetHeader>
-                        <SheetTitle>{selected?.title ?? 'Carregando...'}</SheetTitle>
+                        <SheetTitle>{selected?.title ?? (assistant.state.kind !== 'idle' ? 'Assistente do manual' : 'Carregando...')}</SheetTitle>
                     </SheetHeader>
                     <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-                        {loadingTopic ? (
+                        {!selected && !loadingTopic && assistant.state.kind !== 'idle' ? (
+                            <>
+                                <p className="text-muted-foreground mb-3 text-sm">“{assistant.state.question}”</p>
+                                <HelpAssistantView
+                                    state={assistant.state}
+                                    onOpenTopic={(slug) => void selectTopic(slug)}
+                                    onSearchManual={() => {
+                                        assistant.reset();
+                                        setSheetOpen(false);
+                                        setOpen(true);
+                                    }}
+                                />
+                            </>
+                        ) : loadingTopic ? (
                             <div className="text-muted-foreground flex items-center gap-2 text-sm">
                                 <Loader2Icon className="h-4 w-4 animate-spin" />
                                 Carregando tópico...

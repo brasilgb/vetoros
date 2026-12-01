@@ -53,3 +53,8 @@ Schedule::command('model:prune', ['--model' => [SupportSession::class]])
 Schedule::command('fiscal:sync-spedy')
     ->everyTenMinutes()
     ->withoutOverlapping();
+
+// VETORML-13: envia ao VetorML os eventos vencidos da outbox do manual (retentativas e recuperação).
+if (config('services.vetorml_knowledge.enabled')) {
+    Schedule::command('vetorml:knowledge-sync --publish')->everyMinute()->withoutOverlapping(5);
+}

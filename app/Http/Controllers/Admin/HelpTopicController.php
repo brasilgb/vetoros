@@ -96,7 +96,13 @@ class HelpTopicController extends Controller
                 $existingSlugs->has($topic['slug']) ? $updated++ : $created++;
             }
 
-            $removed = HelpTopic::whereNotIn('slug', $topics->pluck('slug'))->delete();
+            // VETORML-13: exclusão modelo a modelo, para que cada remoção gere o evento da outbox na mesma
+            // transação (o delete() em massa não dispara eventos de modelo).
+            HelpTopic::whereNotIn('slug', $topics->pluck('slug'))->orderBy('id')->get()
+                ->each(function (HelpTopic $topic) use (&$removed): void {
+                    $topic->delete();
+                    $removed++;
+                });
         });
 
         return redirect()->route('admin.help-topics.index')->with(
