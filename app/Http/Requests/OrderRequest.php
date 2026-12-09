@@ -57,7 +57,7 @@ class OrderRequest extends FormRequest
             ],
             'customer_equipment_id' => [
                 'nullable',
-                Rule::exists('customer_equipments', 'id')->where('customer_id', $this->input('customer_id')),
+                TenantRule::exists('customer_equipments')->where('customer_id', $this->input('customer_id')),
             ],
             'model' => 'nullable|string|max:50',
             'password' => 'nullable|string|max:50',

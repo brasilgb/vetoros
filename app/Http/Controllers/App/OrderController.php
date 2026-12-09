@@ -10,6 +10,7 @@ use App\Exceptions\WhatsAppException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\OrderRequest;
 use App\Models\App\Customer;
+use App\Models\App\CustomerEquipment;
 use App\Models\App\Equipment;
 use App\Models\App\FiscalDocument;
 use App\Models\App\Order;
@@ -313,16 +314,76 @@ class OrderController extends Controller
         return $data;
     }
 
+    private function warrantySourceQuery(int $customerId, int $equipmentId, ?int $customerEquipmentId, ?int $preserveSourceOrderId = null)
+    {
+        $query = Order::query()
+            ->where('customer_id', $customerId)
+            ->where('equipment_id', $equipmentId);
+
+        $query->where(function ($query) use ($customerEquipmentId, $preserveSourceOrderId) {
+            if ($preserveSourceOrderId) {
+                // Um retorno já gravado não perde o vínculo histórico apenas porque a garantia
+                // venceu ou porque um aparelho legado passou a ser ambíguo depois.
+                $query->whereKey($preserveSourceOrderId)->orWhere(function ($query) use ($customerEquipmentId) {
+                    $this->applyWarrantyEquipmentCompatibility($query, $customerEquipmentId);
+                });
+            } else {
+                $this->applyWarrantyEquipmentCompatibility($query, $customerEquipmentId);
+            }
+        });
+
+        return $query;
+    }
+
+    private function applyWarrantyEquipmentCompatibility($query, ?int $customerEquipmentId): void
+    {
+        if ($customerEquipmentId) {
+            // A OS nova aponta para um aparelho cadastrado: esta é a identidade canônica. OS
+            // legadas sem esse vínculo só são seguras se o cliente tiver, no máximo, um aparelho
+            // daquele tipo; com dois aparelhos iguais não há evidência para escolher um deles.
+            $query->where('customer_equipment_id', $customerEquipmentId)
+                ->orWhere(function ($legacyQuery) {
+                    $legacyQuery->whereNull('customer_equipment_id')
+                        ->whereRaw('(SELECT COUNT(*) FROM customer_equipments ce WHERE ce.tenant_id = orders.tenant_id AND ce.customer_id = orders.customer_id AND ce.equipment_id = orders.equipment_id) <= 1');
+                });
+        } else {
+            // Sem vínculo no formulário, não se pode inferir qual aparelho físico foi atendido.
+            $query->whereNull('customer_equipment_id');
+        }
+    }
+
+    private function assertCustomerEquipmentMatches(array $data): void
+    {
+        if (! filled($data['customer_equipment_id'] ?? null)) {
+            return;
+        }
+
+        $matches = CustomerEquipment::query()
+            ->whereKey((int) $data['customer_equipment_id'])
+            ->where('customer_id', (int) ($data['customer_id'] ?? 0))
+            ->where('equipment_id', (int) ($data['equipment_id'] ?? 0))
+            ->exists();
+
+        if (! $matches) {
+            throw ValidationException::withMessages([
+                'customer_equipment_id' => 'O equipamento selecionado não pertence a este cliente ou tipo de equipamento.',
+            ]);
+        }
+    }
+
     private function warrantySourceOrder(array $data, ?Order $currentOrder = null): ?Order
     {
         if (! filter_var($data['is_warranty_return'] ?? false, FILTER_VALIDATE_BOOL)) {
             return null;
         }
 
-        $query = Order::query()
+        $query = $this->warrantySourceQuery(
+            (int) ($data['customer_id'] ?? 0),
+            (int) ($data['equipment_id'] ?? 0),
+            filled($data['customer_equipment_id'] ?? null) ? (int) $data['customer_equipment_id'] : null,
+            $currentOrder?->warranty_source_order_id,
+        )
             ->whereKey($data['warranty_source_order_id'] ?? 0)
-            ->where('customer_id', $data['customer_id'] ?? 0)
-            ->where('equipment_id', $data['equipment_id'] ?? 0)
             ->whereNotNull('delivery_date')
             ->whereNotNull('warranty_expires_at')
             ->where(function ($query) use ($currentOrder) {
@@ -353,13 +414,11 @@ class OrderController extends Controller
      * todas as OS do tenant com garantia ativa (cresce com o histórico); agora é sempre
      * filtrada pelo cliente e equipamento escolhidos e limitada.
      */
-    private function warrantySourceOptions(int $customerId, int $equipmentId, ?int $currentSourceOrderId = null, ?int $excludeOrderId = null)
+    private function warrantySourceOptions(int $customerId, int $equipmentId, ?int $customerEquipmentId, ?int $currentSourceOrderId = null, ?int $excludeOrderId = null)
     {
         // Sem scopeOrdersQuery, como antes: a validação (warrantySourceOrder) aceita qualquer OS
         // do tenant, inclusive atendida por outro técnico.
-        return Order::query()
-            ->where('customer_id', $customerId)
-            ->where('equipment_id', $equipmentId)
+        return $this->warrantySourceQuery($customerId, $equipmentId, $customerEquipmentId, $currentSourceOrderId)
             ->whereNotNull('delivery_date')
             ->whereNotNull('warranty_expires_at')
             ->where(function ($query) use ($currentSourceOrderId) {
@@ -400,20 +459,46 @@ class OrderController extends Controller
         $validated = $request->validate([
             'customer_id' => ['required', 'integer', TenantRule::exists('customers')],
             'equipment_id' => ['nullable', 'integer'],
+            'customer_equipment_id' => ['nullable', 'integer', TenantRule::exists('customer_equipments')],
             'exclude_order_id' => ['nullable', 'integer'],
             'current_source_order_id' => ['nullable', 'integer'],
         ]);
 
         $customerId = (int) $validated['customer_id'];
         $equipmentId = isset($validated['equipment_id']) ? (int) $validated['equipment_id'] : null;
+        $customerEquipmentId = isset($validated['customer_equipment_id']) ? (int) $validated['customer_equipment_id'] : null;
+        $excludeOrderId = isset($validated['exclude_order_id']) ? (int) $validated['exclude_order_id'] : null;
+        $currentSourceOrderId = isset($validated['current_source_order_id']) ? (int) $validated['current_source_order_id'] : null;
+
+        if ($currentSourceOrderId && (! $excludeOrderId || ! Order::query()
+            ->whereKey($excludeOrderId)
+            ->where('warranty_source_order_id', $currentSourceOrderId)
+            ->exists())) {
+            $currentSourceOrderId = null;
+        }
+
+        if ($customerEquipmentId) {
+            $customerEquipment = CustomerEquipment::query()
+                ->whereKey($customerEquipmentId)
+                ->where('customer_id', $customerId)
+                ->when($equipmentId, fn ($query) => $query->where('equipment_id', $equipmentId))
+                ->first();
+
+            if (! $customerEquipment) {
+                throw ValidationException::withMessages([
+                    'customer_equipment_id' => 'O equipamento selecionado não pertence a este cliente ou tipo de equipamento.',
+                ]);
+            }
+        }
 
         return response()->json([
-            'warrantySourceOrders' => $equipmentId
+            'warrantySourceOrders' => $equipmentId && $customerEquipmentId
                 ? $this->warrantySourceOptions(
                     $customerId,
                     $equipmentId,
-                    isset($validated['current_source_order_id']) ? (int) $validated['current_source_order_id'] : null,
-                    isset($validated['exclude_order_id']) ? (int) $validated['exclude_order_id'] : null,
+                    $customerEquipmentId,
+                    $currentSourceOrderId,
+                    $excludeOrderId,
                 )
                 : [],
             'activeOrders' => $this->activeOrderOptions($customerId, $equipmentId),
@@ -618,7 +703,11 @@ class OrderController extends Controller
         $search = $request->search;
         $barcodeSearch = is_string($search) ? Ean13::normalize($search) : null;
         $eanPayload = $barcodeSearch !== null ? Ean13::payload($barcodeSearch) : null;
-        $orderNumberSearch = $eanPayload !== null ? (string) ((int) $eanPayload) : $search;
+        $orderNumberSearch = $eanPayload !== null
+            ? (string) ((int) $eanPayload)
+            : (is_string($search) && preg_match('/^(?:OS\\s*)?#\\s*(\\d+)$/i', trim($search), $matches)
+                ? $matches[1]
+                : $search);
         $filter = $request->filter;
 
         $query = $this->scopeOrdersQuery(Order::query())->orderBy('id', 'DESC');
@@ -795,6 +884,7 @@ class OrderController extends Controller
 
         if (($data['order_type'] ?? Order::TYPE_EQUIPMENT) === Order::TYPE_EQUIPMENT) {
             Equipment::query()->whereKey($data['equipment_id'])->firstOrFail();
+            $this->assertCustomerEquipmentMatches($data);
         }
         $tenantId = (int) ($this->currentUser()?->tenant_id ?? 0);
         // tracking_token segue obrigatório (NOT NULL/único) até a migration de remoção; não dá mais acesso a nada.
@@ -1035,6 +1125,7 @@ class OrderController extends Controller
         $isEquipmentOrder = ($data['order_type'] ?? Order::TYPE_EQUIPMENT) === Order::TYPE_EQUIPMENT;
         if ($isEquipmentOrder) {
             Equipment::query()->whereKey($data['equipment_id'])->firstOrFail();
+            $this->assertCustomerEquipmentMatches($data);
         }
         if (! empty($data['user_id'])) {
             User::query()

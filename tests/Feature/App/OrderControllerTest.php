@@ -66,6 +66,20 @@ class OrderControllerTest extends TestCase
         );
     }
 
+    public function test_it_finds_an_order_by_plain_and_prefixed_order_number(): void
+    {
+        $order = Order::factory()->forTenant($this->tenant->id)->create(['order_number' => 404]);
+
+        foreach (['404', '#404', 'OS #404'] as $search) {
+            $this->get(route('app.orders.index', ['search' => $search]))
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page
+                    ->has('orders.data', 1)
+                    ->where('orders.data.0.id', $order->id)
+                );
+        }
+    }
+
     public function test_it_registers_initial_status_history_and_log_when_creating_an_order(): void
     {
         $customer = Customer::factory()->forTenant($this->tenant->id)->create();
@@ -1440,6 +1454,85 @@ class OrderControllerTest extends TestCase
         $newOrder->refresh();
         $this->assertTrue($newOrder->is_warranty_return);
         $this->assertSame($coveredOrder->id, $newOrder->warranty_source_order_id);
+    }
+
+    public function test_warranty_context_uses_the_selected_customer_equipment_and_excludes_ambiguous_legacy_orders(): void
+    {
+        $customer = Customer::factory()->forTenant($this->tenant->id)->create();
+        $equipment = Equipment::factory()->forTenant($this->tenant->id)->create();
+        $device = CustomerEquipment::factory()->forTenant($this->tenant->id)->create(['customer_id' => $customer->id, 'equipment_id' => $equipment->id]);
+        $otherDevice = CustomerEquipment::factory()->forTenant($this->tenant->id)->create(['customer_id' => $customer->id, 'equipment_id' => $equipment->id]);
+        $matching = Order::factory()->forTenant($this->tenant->id)->create([
+            'customer_id' => $customer->id, 'equipment_id' => $equipment->id, 'customer_equipment_id' => $device->id,
+            'delivery_date' => now()->subDay(), 'warranty_expires_at' => now()->addDays(30),
+        ]);
+        $otherDeviceOrder = Order::factory()->forTenant($this->tenant->id)->create([
+            'customer_id' => $customer->id, 'equipment_id' => $equipment->id, 'customer_equipment_id' => $otherDevice->id,
+            'delivery_date' => now()->subDay(), 'warranty_expires_at' => now()->addDays(30),
+        ]);
+        $legacyAmbiguous = Order::factory()->forTenant($this->tenant->id)->create([
+            'customer_id' => $customer->id, 'equipment_id' => $equipment->id,
+            'delivery_date' => now()->subDay(), 'warranty_expires_at' => now()->addDays(30),
+        ]);
+        $expired = Order::factory()->forTenant($this->tenant->id)->create([
+            'customer_id' => $customer->id, 'equipment_id' => $equipment->id, 'customer_equipment_id' => $device->id,
+            'delivery_date' => now()->subDays(60), 'warranty_expires_at' => now()->subDay(),
+        ]);
+
+        $ids = $this->getJson(route('app.orders.context-options', [
+            'customer_id' => $customer->id,
+            'equipment_id' => $equipment->id,
+            'customer_equipment_id' => $device->id,
+        ]))->assertOk()->json('warrantySourceOrders.*.id');
+
+        $this->assertSame([$matching->id], $ids);
+        $this->assertNotContains($otherDeviceOrder->id, $ids);
+        $this->assertNotContains($legacyAmbiguous->id, $ids);
+        $this->assertNotContains($expired->id, $ids);
+    }
+
+    public function test_warranty_context_rejects_customer_equipment_from_another_tenant(): void
+    {
+        $foreignTenant = Tenant::factory()->create();
+        $foreignCustomer = Customer::factory()->forTenant($foreignTenant->id)->create();
+        $foreignEquipment = Equipment::factory()->forTenant($foreignTenant->id)->create();
+        $foreignDevice = CustomerEquipment::factory()->forTenant($foreignTenant->id)->create([
+            'customer_id' => $foreignCustomer->id,
+            'equipment_id' => $foreignEquipment->id,
+        ]);
+        $customer = Customer::factory()->forTenant($this->tenant->id)->create();
+        $equipment = Equipment::factory()->forTenant($this->tenant->id)->create();
+
+        $this->getJson(route('app.orders.context-options', [
+            'customer_id' => $customer->id,
+            'equipment_id' => $equipment->id,
+            'customer_equipment_id' => $foreignDevice->id,
+        ]))->assertUnprocessable()->assertJsonValidationErrors('customer_equipment_id');
+    }
+
+    public function test_warranty_return_cannot_link_a_source_order_from_another_customer_equipment(): void
+    {
+        $customer = Customer::factory()->forTenant($this->tenant->id)->create();
+        $equipment = Equipment::factory()->forTenant($this->tenant->id)->create();
+        $device = CustomerEquipment::factory()->forTenant($this->tenant->id)->create(['customer_id' => $customer->id, 'equipment_id' => $equipment->id]);
+        $otherDevice = CustomerEquipment::factory()->forTenant($this->tenant->id)->create(['customer_id' => $customer->id, 'equipment_id' => $equipment->id]);
+        $source = Order::factory()->forTenant($this->tenant->id)->create([
+            'customer_id' => $customer->id, 'equipment_id' => $equipment->id, 'customer_equipment_id' => $otherDevice->id,
+            'delivery_date' => now()->subDay(), 'warranty_expires_at' => now()->addDays(30),
+        ]);
+
+        $this->post(route('app.orders.store'), [
+            'customer_id' => $customer->id,
+            'equipment_id' => $equipment->id,
+            'customer_equipment_id' => $device->id,
+            'model' => 'Aparelho correto',
+            'defect' => 'Retorno',
+            'service_status' => OrderStatus::OPEN,
+            'user_id' => $this->user->id,
+            'delivery_forecast' => now()->addDays(7)->toDateString(),
+            'is_warranty_return' => true,
+            'warranty_source_order_id' => $source->id,
+        ])->assertSessionHasErrors('warranty_source_order_id');
     }
 
     public function test_it_filters_orders_by_warranty_return(): void

@@ -3,6 +3,7 @@
 namespace Tests\Feature\App;
 
 use App\Models\App\Customer;
+use App\Models\App\CustomerEquipment;
 use App\Models\App\Equipment;
 use App\Models\App\Order;
 use App\Models\App\Other;
@@ -140,9 +141,14 @@ class OrderPerformanceTest extends TestCase
         $customer = Customer::factory()->forTenant($this->tenant->id)->create();
         $other = Customer::factory()->forTenant($this->tenant->id)->create();
         $equipment = Equipment::factory()->forTenant($this->tenant->id)->create();
+        $device = CustomerEquipment::factory()->forTenant($this->tenant->id)->create([
+            'customer_id' => $customer->id,
+            'equipment_id' => $equipment->id,
+        ]);
 
         $warranty = Order::factory()->forTenant($this->tenant->id)->create([
             'customer_id' => $customer->id, 'equipment_id' => $equipment->id,
+            'customer_equipment_id' => $device->id,
             'service_status' => OrderStatus::DELIVERED, 'delivery_date' => now()->subDays(5),
             'warranty_expires_at' => now()->addDays(60),
         ]);
@@ -157,6 +163,7 @@ class OrderPerformanceTest extends TestCase
         $response = $this->getJson(route('app.orders.context-options', [
             'customer_id' => $customer->id,
             'equipment_id' => $equipment->id,
+            'customer_equipment_id' => $device->id,
         ]))->assertOk();
 
         $this->assertSame([$warranty->id], array_column($response->json('warrantySourceOrders'), 'id'));

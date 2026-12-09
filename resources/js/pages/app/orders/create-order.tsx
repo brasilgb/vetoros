@@ -124,6 +124,7 @@ export default function CreateOrder({
             customer_equipment_id: '',
             equipment_id: '',
             model: '',
+            warranty_source_order_id: '',
         }));
         setSelectedCustomer(selected);
     };
@@ -133,7 +134,11 @@ export default function CreateOrder({
     };
 
     const selectedEquipment = optionsEquipment.find((option) => String(option.value) === String(data.equipment_id)) ?? null;
-    const { warrantySourceOrders, activeOrders } = useOrderContextOptions(data.customer_id, data.equipment_id);
+    const { warrantySourceOrders, activeOrders, loading: contextLoading, error: contextError } = useOrderContextOptions(
+        data.customer_id,
+        data.equipment_id,
+        data.customer_equipment_id,
+    );
     const eligibleWarrantyOrders = warrantySourceOrders.filter(
         (item) => String(item.customer_id) === String(data.customer_id) && String(item.equipment_id) === String(data.equipment_id),
     );
@@ -213,11 +218,13 @@ export default function CreateOrder({
                                     customerId={data.customer_id}
                                     equipmentTypes={equipments}
                                     onChange={(customerEquipmentId, device) => {
-                                        setData('customer_equipment_id', customerEquipmentId);
-                                        if (device) {
-                                            setData('equipment_id', String(device.equipment_id ?? ''));
-                                            setData('model', [device.brand, device.model].filter(Boolean).join(' '));
-                                        }
+                                        setData((current) => ({
+                                            ...current,
+                                            customer_equipment_id: customerEquipmentId,
+                                            equipment_id: String(device?.equipment_id ?? ''),
+                                            model: device ? [device.brand, device.model].filter(Boolean).join(' ') : '',
+                                            warranty_source_order_id: '',
+                                        }));
                                     }}
                                 />
                                 <InputError message={errors.customer_equipment_id} />
@@ -385,7 +392,11 @@ export default function CreateOrder({
                                         ))}
                                     </select>
                                 )}
-                                {data.is_warranty_return && eligibleWarrantyOrders.length === 0 && (
+                                {data.is_warranty_return && contextLoading && <p className="text-muted-foreground text-sm">Consultando garantias disponíveis…</p>}
+                                {data.is_warranty_return && contextError && (
+                                    <p className="text-sm text-red-600 dark:text-red-400">Não foi possível consultar as garantias. Tente selecionar o aparelho novamente.</p>
+                                )}
+                                {data.is_warranty_return && !contextLoading && !contextError && eligibleWarrantyOrders.length === 0 && (
                                     <p className="text-sm text-amber-700 dark:text-amber-300">
                                         Não há OS entregue com garantia ativa para este cliente e equipamento.
                                     </p>

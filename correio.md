@@ -1,85 +1,26 @@
-# VETOROS-PERFORMANCE-OS-04 — Remoção da consulta pública de OS
+VETOROS — Corrigir busca por número da OS e seleção de garantia no cadastro
 
-**Objetivo:** simplificar o VetorOS, eliminando a estrutura de acesso público às Ordens de Serviço e o processamento associado, sem comprometer as funcionalidades administrativas.
+Trabalhe no repositório brasilgb/vetoros. Use o checkout atual como base. Os pontos abaixo foram conferidos no main em 05b16a1. Reproduza os dois problemas, identifique a causa de cada um e aplique correções pontuais, preservando alterações locais existentes.
 
-**Diretório:** projeto VetorOS existente.
+1. Busca por número na tela Ordens
 
-### 1. Auditoria inicial
+- Siga o fluxo de resources/js/pages/app/orders/index.tsx e resources/js/components/inputSearch.tsx até OrderController::index.
+- Confirme pelo navegador qual GET é enviado ao digitar, pressionar Enter e clicar na lupa. Confira search, filtros ativos e reinício da paginação.
+- Reproduza com uma OS existente do tenant. Teste 404, #404 e OS #404 usando o número exibido na tabela (order_number). No código revisado, a consulta trata EAN-13, mas não reconhece explicitamente os prefixos # e OS #.
+- Corrija o fluxo preservando a busca por código de barras, cliente, telefone, equipamento e modelo, além do isolamento do tenant e das permissões de acesso às ordens. Se 404 funcionar sem filtros, confirme se algum filtro ativo explica o resultado observado.
 
-- Identificar todas as rotas públicas de acompanhamento de OS.
-- Localizar chaves, hashes bcrypt, HMAC, middlewares, controllers, serviços e templates relacionados.
-- Verificar dependências em WhatsApp, e-mail, orçamento, contratos e área do cliente.
-- Identificar links públicos eventualmente utilizados.
-- Verificar o estado das alterações da PERFORMANCE-OS-03, que ainda não receberam commit ou deploy.
+2. Cadastro de OS como retorno em garantia
 
-### 2. Remoção funcional
+- Reproduza com um cliente que tenha um aparelho cadastrado e uma OS de origem entregue com garantia ativa. Abra Nova OS, selecione o cliente e o aparelho e marque “Esta nova OS é um retorno em garantia de outra OS”.
+- Inspecione a chamada app.orders.context-options em resources/js/hooks/use-order-context-options.ts e a renderização em create-order.tsx. Confira o status HTTP, o JSON retornado e os IDs enviados pelo CustomerEquipmentField.
+- Confira OrderController::contextOptions, warrantySourceOptions e warrantySourceOrder. Hoje a consulta e a validação usam customer_id e equipment_id. Use o vínculo customer_equipment_id para identificar o aparelho quando disponível. Valide no backend que ele pertence ao cliente e ao tenant. Para OS antigas sem esse vínculo, use apenas um critério de compatibilidade comprovado pelos dados do projeto. Se houver ambiguidade entre dois aparelhos do mesmo tipo, não ofereça a OS como garantia.
+- Aplique a mesma regra na listagem e na gravação. Ao trocar cliente ou aparelho, limpe a OS de origem selecionada e descarte resultados de requisições anteriores. Exiba estados distintos de carregamento, falha na consulta e ausência de garantia.
+- Revise também o fluxo de edição, que usa o mesmo hook. Preserve o vínculo de um retorno já registrado quando a garantia original vencer, conforme a regra atual.
 
-- Desativar a consulta pública de OS.
-- Remover geração e validação de chaves públicas de OS.
-- Remover processamento bcrypt/HMAC exclusivo dessa funcionalidade.
-- Remover botões, menus e links de acompanhamento público.
-- Ajustar os templates que utilizam `{{ link_os }}`, preservando as demais variáveis.
-- Não remover autenticação de usuários nem outras proteções do sistema.
+Validação
 
-### 3. Banco de dados
+- Execute php artisan test --filter=OrderControllerTest. Acrescente testes de regressão pontuais para o que estiver sem cobertura.
+- Valide pela interface a busca por número e o cadastro de um retorno vinculado à OS de origem. Confira que uma garantia vencida e uma OS de outro aparelho do mesmo cliente e tipo não aparecem como candidatas. Confira também o bloqueio de vínculo entre tenants.
+- Registre em executed.md a causa comprovada de cada falha, os arquivos alterados, os comandos executados e os resultados. Se algum cenário não puder ser reproduzido, informe o que foi verificado e o que ficou pendente.
 
-- Identificar colunas e índices exclusivos da consulta pública.
-- Planejar a remoção por migration posterior, somente após confirmar que não existem dependências.
-- Não eliminar dados de OS, clientes, orçamentos ou histórico.
-- Não executar imediatamente o backfill de chaves previsto na OS-03.
-
-### 4. Preservação operacional
-
-Garantir que continuem funcionando:
-
-- Criação, edição e listagem de OS.
-- Alterações de status.
-- Orçamentos e aprovações.
-- Mensagens manuais por WhatsApp e e-mail.
-- Histórico e auditoria.
-- Operações multi-tenant.
-- Integrações existentes.
-
-### 5. Testes e desempenho
-
-- Atualizar testes relacionados à consulta pública.
-- Executar a suíte completa.
-- Medir novamente listagem, abertura e criação de OS.
-- Verificar se a remoção do bcrypt da criação reduz a latência.
-- Confirmar inexistência de rotas públicas que exponham dados de clientes.
-
-### 6. Entrega
-
-Registrar diagnóstico, alterações, testes, impacto no banco e plano de migração em `docs/VETOROS-PERFORMANCE-OS-04.md`.
-
-Atualizar `executed.md` com o resultado.
-
-**Não executar commit, push, deploy ou alterações em produção sem autorização explícita.**
-# VETOROS-NFSE-09.4 — Finalização operacional
-
-Continuar a VETOROS-NFSE-09.3, preservando todas as alterações realizadas.
-
-**Objetivo:** colocar em funcionamento o diagnóstico da numeração e resolver a origem do erro E1235.
-
-### Execução
-
-1. Revisar e testar as alterações não commitadas da VETOROS-NFSE-09.3.
-2. Verificar se a Spedy permite consultar o contador DPS atual pela API, sem alterar configurações.
-3. Utilizar as credenciais já existentes no backend, sem expô-las em logs.
-4. Se a consulta não existir ou exigir outro tipo de autenticação, registrar a limitação claramente. Não inventar endpoints.
-5. Identificar por que a Spedy está utilizando `nDPS = 0` apesar da configuração local.
-6. Corrigir a sincronização que provoca o problema, caso a causa seja comprovada.
-7. Garantir que informações antigas do contador não sejam apresentadas como situação atual.
-8. Revisar também o erro E0617 do Simples Nacional, independentemente da numeração.
-9. Validar a interface do rootAdmin no navegador.
-10. Executar testes completos, commit e push seguro das alterações.
-11. Preparar backup, migration e deploy na VPS, respeitando a configuração existente.
-12. Registrar tudo no `executed.md`, substituindo integralmente o conteúdo anterior.
-
-### Restrições
-
-Não alterar a numeração fiscal da empresa nem realizar emissões reais sem autorização específica.
-
-Não considerar o erro resolvido até confirmar a causa e validar a correção.
-
-**Importante:** a configuração fiscal deve ser administrada pelo VetorOS durante a operação normal, sem exigir ajustes manuais a cada nota.
+Faça as correções localmente. Commit, push e deploy ficam para uma etapa posterior.
