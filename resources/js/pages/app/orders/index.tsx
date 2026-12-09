@@ -68,7 +68,7 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-export default function Orders({ orders, whats, feedback, search, status, filter }: any) {
+export default function Orders({ orders, whats, feedback, search, searchMode, searchHiddenByFilters, status, filter }: any) {
     const { auth, fiscalSetting, othersetting } = usePage<{
         auth?: { role?: string; permissions?: string[] };
         fiscalSetting?: {
@@ -271,7 +271,29 @@ export default function Orders({ orders, whats, feedback, search, status, filter
                 {/* Busca */}
                 <div className="flex w-full min-w-0 flex-col gap-2 lg:max-w-[790px] lg:flex-1 lg:flex-row">
                     <div className="w-full min-w-0 lg:max-w-[420px] lg:flex-1">
-                        <InputSearch placeholder="Buscar OS, cliente, telefone, equipamento ou modelo" url="app.orders.index" />
+                        <InputSearch
+                            placeholder="Buscar OS, cliente, telefone, equipamento ou modelo"
+                            url="app.orders.index"
+                            modes={[
+                                { value: 'number', label: 'Nº da OS', placeholder: 'Número da OS (ex.: 404, #404 ou OS #404)' },
+                                { value: 'general', label: 'Busca geral', placeholder: 'Buscar cliente, CPF/CNPJ, telefone, equipamento ou modelo' },
+                            ]}
+                            implicitMode="general"
+                        />
+                        {Number(searchHiddenByFilters) > 0 && (
+                            <p className="mt-1 text-sm text-amber-700 dark:text-amber-300">
+                                {searchMode === 'number'
+                                    ? 'Esta OS existe, mas está fora do status ou filtro selecionado.'
+                                    : `${searchHiddenByFilters} OS correspondem à busca, mas estão fora do status ou filtro selecionado.`}{' '}
+                                <Link
+                                    href={route('app.orders.index', { search, search_mode: searchMode })}
+                                    className="font-medium underline"
+                                    preserveState={false}
+                                >
+                                    Buscar sem filtros
+                                </Link>
+                            </p>
+                        )}
                     </div>
                     {showBarcodeReader && (
                         <form onSubmit={handleBarcodeSubmit} className="w-full min-w-0 lg:max-w-[360px] lg:flex-1">

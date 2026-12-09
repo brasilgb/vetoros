@@ -41,6 +41,7 @@ use App\Services\TechnicianCommissionService;
 use App\Services\WhatsAppService;
 use App\Support\Ean13;
 use App\Support\OrderActor;
+use App\Support\OrderNumberSearch;
 use App\Support\OrderSignature;
 use App\Support\OrderStatus;
 use App\Support\Pagination;
@@ -61,6 +62,10 @@ use Inertia\Inertia;
 class OrderController extends Controller
 {
     private const CONTEXT_OPTIONS_LIMIT = 50;
+
+    private const SEARCH_MODE_NUMBER = 'number';
+
+    private const SEARCH_MODE_GENERAL = 'general';
 
     public function __construct(
         private readonly OperationalAuditService $operationalAuditService,
@@ -338,13 +343,27 @@ class OrderController extends Controller
     private function applyWarrantyEquipmentCompatibility($query, ?int $customerEquipmentId): void
     {
         if ($customerEquipmentId) {
-            // A OS nova aponta para um aparelho cadastrado: esta é a identidade canônica. OS
-            // legadas sem esse vínculo só são seguras se o cliente tiver, no máximo, um aparelho
-            // daquele tipo; com dois aparelhos iguais não há evidência para escolher um deles.
+            // A OS nova aponta para um aparelho cadastrado: esta é a identidade canônica.
+            // `equipment_id` é só o tipo, então uma OS legada (sem customer_equipment_id) só é
+            // aceita quando o modelo gravado nela identifica este aparelho e nenhum outro
+            // aparelho do mesmo cliente e tipo. Ao escolher um aparelho, o formulário grava em
+            // orders.model a "marca modelo" dele; é essa a evidência usada aqui. Sem modelo, ou
+            // com dois aparelhos que casam com o mesmo texto, não há como comprovar o vínculo.
+            $label = static fn (string $alias) => "LOWER(TRIM(CONCAT_WS(' ', NULLIF(TRIM({$alias}.brand), ''), NULLIF(TRIM({$alias}.model), ''))))";
+            $matches = static fn (string $alias) => "(LOWER(TRIM(orders.model)) = {$label($alias)} OR LOWER(TRIM(orders.model)) = LOWER(TRIM({$alias}.model)))";
+
             $query->where('customer_equipment_id', $customerEquipmentId)
-                ->orWhere(function ($legacyQuery) {
+                ->orWhere(function ($legacyQuery) use ($customerEquipmentId, $matches) {
                     $legacyQuery->whereNull('customer_equipment_id')
-                        ->whereRaw('(SELECT COUNT(*) FROM customer_equipments ce WHERE ce.tenant_id = orders.tenant_id AND ce.customer_id = orders.customer_id AND ce.equipment_id = orders.equipment_id) <= 1');
+                        ->whereRaw("TRIM(COALESCE(orders.model, '')) <> ''")
+                        ->whereRaw(
+                            'EXISTS (SELECT 1 FROM customer_equipments ce WHERE ce.id = ? AND ce.tenant_id = orders.tenant_id AND ce.customer_id = orders.customer_id AND ce.equipment_id = orders.equipment_id AND '.$matches('ce').')',
+                            [$customerEquipmentId],
+                        )
+                        ->whereRaw(
+                            'NOT EXISTS (SELECT 1 FROM customer_equipments other_ce WHERE other_ce.id <> ? AND other_ce.tenant_id = orders.tenant_id AND other_ce.customer_id = orders.customer_id AND other_ce.equipment_id = orders.equipment_id AND '.$matches('other_ce').')',
+                            [$customerEquipmentId],
+                        );
                 });
         } else {
             // Sem vínculo no formulário, não se pode inferir qual aparelho físico foi atendido.
@@ -414,7 +433,7 @@ class OrderController extends Controller
      * todas as OS do tenant com garantia ativa (cresce com o histórico); agora é sempre
      * filtrada pelo cliente e equipamento escolhidos e limitada.
      */
-    private function warrantySourceOptions(int $customerId, int $equipmentId, ?int $customerEquipmentId, ?int $currentSourceOrderId = null, ?int $excludeOrderId = null)
+    private function warrantySourceOptions(int $customerId, int $equipmentId, ?int $customerEquipmentId, ?int $currentSourceOrderId = null, ?int $excludeOrderId = null, ?int $orderNumber = null)
     {
         // Sem scopeOrdersQuery, como antes: a validação (warrantySourceOrder) aceita qualquer OS
         // do tenant, inclusive atendida por outro técnico.
@@ -429,6 +448,9 @@ class OrderController extends Controller
                     );
             })
             ->when($excludeOrderId, fn ($query) => $query->whereKeyNot($excludeOrderId))
+            // A busca pelo número consulta todas as candidatas elegíveis, não só as primeiras
+            // CONTEXT_OPTIONS_LIMIT da lista inicial.
+            ->when($orderNumber !== null, fn ($query) => $query->where('order_number', $orderNumber))
             ->orderByDesc('delivery_date')
             ->limit(self::CONTEXT_OPTIONS_LIMIT)
             ->get(['id', 'order_number', 'customer_id', 'equipment_id', 'model', 'delivery_date', 'warranty_expires_at']);
@@ -462,6 +484,7 @@ class OrderController extends Controller
             'customer_equipment_id' => ['nullable', 'integer', TenantRule::exists('customer_equipments')],
             'exclude_order_id' => ['nullable', 'integer'],
             'current_source_order_id' => ['nullable', 'integer'],
+            'warranty_search' => ['nullable', 'string', 'max:40'],
         ]);
 
         $customerId = (int) $validated['customer_id'];
@@ -491,18 +514,76 @@ class OrderController extends Controller
             }
         }
 
+        $warrantySearch = trim((string) ($validated['warranty_search'] ?? ''));
+        $warrantyOrderNumber = $warrantySearch !== '' ? OrderNumberSearch::normalize($warrantySearch) : null;
+        $canListWarrantySources = $equipmentId && $customerEquipmentId && ($warrantySearch === '' || $warrantyOrderNumber !== null);
+
+        $warrantySourceOrders = $canListWarrantySources
+            ? $this->warrantySourceOptions(
+                $customerId,
+                $equipmentId,
+                $customerEquipmentId,
+                $currentSourceOrderId,
+                $excludeOrderId,
+                $warrantyOrderNumber,
+            )
+            : collect();
+
         return response()->json([
-            'warrantySourceOrders' => $equipmentId && $customerEquipmentId
-                ? $this->warrantySourceOptions(
-                    $customerId,
-                    $equipmentId,
-                    $customerEquipmentId,
-                    $currentSourceOrderId,
-                    $excludeOrderId,
-                )
-                : [],
+            'warrantySourceOrders' => $warrantySourceOrders,
+            'warrantySourceLookup' => $warrantySearch !== ''
+                ? $this->warrantySourceLookup($warrantyOrderNumber, $customerId, $equipmentId, $customerEquipmentId, $excludeOrderId, $warrantySourceOrders->isNotEmpty())
+                : null,
             'activeOrders' => $this->activeOrderOptions($customerId, $equipmentId),
         ]);
+    }
+
+    /**
+     * Explica por que a OS buscada pelo número não aparece como origem da garantia. Só
+     * descreve OS do próprio cliente (no tenant atual); qualquer outra é "não encontrada".
+     */
+    private function warrantySourceLookup(?int $orderNumber, int $customerId, ?int $equipmentId, ?int $customerEquipmentId, ?int $excludeOrderId, bool $found): array
+    {
+        if ($orderNumber === null) {
+            return ['status' => 'invalid', 'order_number' => null];
+        }
+
+        if ($found) {
+            return ['status' => 'eligible', 'order_number' => $orderNumber];
+        }
+
+        $order = Order::query()
+            ->where('customer_id', $customerId)
+            ->where('order_number', $orderNumber)
+            ->first(['id', 'order_number', 'equipment_id', 'customer_equipment_id', 'delivery_date', 'warranty_days', 'warranty_expires_at']);
+
+        $result = fn (string $status, array $extra = []) => ['status' => $status, 'order_number' => $orderNumber] + $extra;
+
+        if (! $order) {
+            return $result('not_found');
+        }
+
+        if ($excludeOrderId && $order->id === $excludeOrderId) {
+            return $result('same_order');
+        }
+
+        if (! $order->delivery_date) {
+            return $result('not_delivered');
+        }
+
+        if (! $order->warranty_expires_at) {
+            return $result('no_warranty');
+        }
+
+        if ($order->warranty_expires_at->isPast()) {
+            return $result('expired', ['warranty_expires_at' => $order->warranty_expires_at->toIso8601String()]);
+        }
+
+        if (! $equipmentId || ! $customerEquipmentId) {
+            return $result('select_equipment');
+        }
+
+        return $result($order->customer_equipment_id === null ? 'legacy_unproven' : 'other_equipment');
     }
 
     private function logOrderAction(Order $order, string $action, array $data = []): void
@@ -700,15 +781,12 @@ class OrderController extends Controller
         $feedbackExpirationThreshold = $this->customerFeedbackExpirationThreshold();
 
         $status = $request->status;
-        $search = $request->search;
-        $barcodeSearch = is_string($search) ? Ean13::normalize($search) : null;
-        $eanPayload = $barcodeSearch !== null ? Ean13::payload($barcodeSearch) : null;
-        $orderNumberSearch = $eanPayload !== null
-            ? (string) ((int) $eanPayload)
-            : (is_string($search) && preg_match('/^(?:OS\\s*)?#\\s*(\\d+)$/i', trim($search), $matches)
-                ? $matches[1]
-                : $search);
+        $search = is_string($request->search) ? trim($request->search) : null;
+        $searchMode = $request->input('search_mode') === self::SEARCH_MODE_NUMBER ? self::SEARCH_MODE_NUMBER : self::SEARCH_MODE_GENERAL;
         $filter = $request->filter;
+        $applySearch = $search !== null && $search !== ''
+            ? $this->orderSearchConstraint($search, $searchMode)
+            : null;
 
         $query = $this->scopeOrdersQuery(Order::query())->orderBy('id', 'DESC');
 
@@ -770,21 +848,8 @@ class OrderController extends Controller
                 ->where('warranty_expires_at', '>=', now());
         }
 
-        if ($search) {
-            $query->where(function ($q) use ($orderNumberSearch, $search, $barcodeSearch) {
-                $q->where('order_number', $orderNumberSearch)
-                    ->when($barcodeSearch !== null, fn ($barcodeQuery) => $barcodeQuery->orWhere('barcode', $barcodeSearch))
-                    ->orWhere('model', 'like', "%$search%")
-                    ->orWhereHas('customer', function ($subQuery) use ($search) {
-                        $subQuery->where('name', 'like', "%$search%")
-                            ->orWhere('cpfcnpj', 'like', '%'.$search.'%')
-                            ->orWhere('phone', 'like', '%'.$search.'%')
-                            ->orWhere('whatsapp', 'like', '%'.$search.'%');
-                    })
-                    ->orWhereHas('equipment', function ($subQuery) use ($search) {
-                        $subQuery->where('equipment', 'like', "%$search%");
-                    });
-            });
+        if ($applySearch) {
+            $query->where($applySearch);
         }
 
         // Total pago agregado no SQL (withSum) em vez de carregar todos os pagamentos; a data
@@ -811,6 +876,14 @@ class OrderController extends Controller
         );
         $whats = WhatsappMessage::first();
 
+        // Busca sem resultado com status/filtro ativo: informa se a OS existe fora do filtro,
+        // para o usuário não concluir que a OS (ex.: já entregue) não existe.
+        $searchHiddenByFilters = $applySearch
+            && $orders->total() === 0
+            && ($status || $filter)
+            ? $this->scopeOrdersQuery(Order::query())->where($applySearch)->count()
+            : 0;
+
         $feedbackOrders = $this->scopeOrdersQuery(Order::query())
             ->where('service_status', OrderStatus::DELIVERED)
             ->whereNotNull('delivery_date')
@@ -825,9 +898,44 @@ class OrderController extends Controller
             'whats' => $whats,
             'feedback' => $feedbackOrders,
             'search' => $request->search,
+            'searchMode' => $searchMode,
+            'searchHiddenByFilters' => $searchHiddenByFilters,
             'status' => $status,
             'filter' => $filter,
         ]);
+    }
+
+    /**
+     * Restrição da busca da listagem. No modo "Nº da OS" a consulta é só por igualdade em
+     * order_number (o número exibido na tabela), para que dígitos presentes em CPF/CNPJ ou
+     * telefone não tragam outras OS. A busca geral mantém o comportamento anterior.
+     */
+    private function orderSearchConstraint(string $search, string $mode): \Closure
+    {
+        $orderNumber = OrderNumberSearch::normalize($search);
+
+        if ($mode === self::SEARCH_MODE_NUMBER) {
+            return fn ($query) => $orderNumber !== null
+                ? $query->where('order_number', $orderNumber)
+                : $query->whereRaw('1 = 0');
+        }
+
+        $barcode = OrderNumberSearch::barcode($search);
+
+        return function ($q) use ($search, $orderNumber, $barcode) {
+            $q->when($orderNumber !== null, fn ($numberQuery) => $numberQuery->orWhere('order_number', $orderNumber))
+                ->when($barcode !== null, fn ($barcodeQuery) => $barcodeQuery->orWhere('barcode', $barcode))
+                ->orWhere('model', 'like', "%$search%")
+                ->orWhereHas('customer', function ($subQuery) use ($search) {
+                    $subQuery->where('name', 'like', "%$search%")
+                        ->orWhere('cpfcnpj', 'like', '%'.$search.'%')
+                        ->orWhere('phone', 'like', '%'.$search.'%')
+                        ->orWhere('whatsapp', 'like', '%'.$search.'%');
+                })
+                ->orWhereHas('equipment', function ($subQuery) use ($search) {
+                    $subQuery->where('equipment', 'like', "%$search%");
+                });
+        };
     }
 
     /**

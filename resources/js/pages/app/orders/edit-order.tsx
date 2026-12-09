@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label';
 import { MoneyInput } from '@/components/ui/money-input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import WarrantySourcePicker from '@/components/orders/warranty-source-picker';
 import { useOrderContextOptions } from '@/hooks/use-order-context-options';
 import AppLayout from '@/layouts/app-layout';
 import { focusFirstInvalidField } from '@/lib/form-errors';
@@ -341,9 +342,17 @@ export default function EditOrder({
     });
 
     const [openInvoiceModal, setOpenInvoiceModal] = useState(false);
-    const { warrantySourceOrders, loading: contextLoading, error: contextError } = useOrderContextOptions(data.customer_id, data.equipment_id, data.customer_equipment_id, {
+    const [warrantySearch, setWarrantySearch] = useState('');
+    useEffect(() => setWarrantySearch(''), [data.customer_id, data.customer_equipment_id]);
+    const {
+        warrantySourceOrders,
+        warrantySourceLookup,
+        loading: contextLoading,
+        error: contextError,
+    } = useOrderContextOptions(data.customer_id, data.equipment_id, data.customer_equipment_id, {
         excludeOrderId: order?.id,
         currentSourceOrderId: order?.warranty_source_order_id ?? null,
+        warrantySearch: data.is_warranty_return && !order?.is_warranty_return ? warrantySearch : '',
     });
     const eligibleWarrantyOrders = (warrantySourceOrders as WarrantySourceOrder[]).filter(
         (item) => String(item.customer_id) === String(data.customer_id) && String(item.equipment_id) === String(data.equipment_id),
@@ -1118,36 +1127,28 @@ export default function EditOrder({
                                                             checked={data.is_warranty_return}
                                                             onChange={(event) => {
                                                                 setData('is_warranty_return', event.target.checked);
-                                                                if (!event.target.checked) setData('warranty_source_order_id', '');
+                                                                if (!event.target.checked) {
+                                                                    setData('warranty_source_order_id', '');
+                                                                    setWarrantySearch('');
+                                                                }
                                                             }}
                                                         />
                                                         Esta OS é um retorno em garantia de outra OS
                                                     </label>
                                                 )}
                                                 {data.is_warranty_return && !order?.is_warranty_return && (
-                                                    <select
+                                                    <WarrantySourcePicker
                                                         value={data.warranty_source_order_id}
-                                                        onChange={(event) => setData('warranty_source_order_id', event.target.value)}
-                                                        className="border-input bg-background h-10 rounded-md border px-3 text-sm"
-                                                    >
-                                                        <option value="">Selecione a OS de origem</option>
-                                                        {eligibleWarrantyOrders.map((item) => (
-                                                            <option key={item.id} value={item.id}>
-                                                                OS #{item.order_number}
-                                                                {item.model ? ` • ${item.model}` : ''} • garantia até{' '}
-                                                                {moment(item.warranty_expires_at).format('DD/MM/YYYY')}
-                                                            </option>
-                                                        ))}
-                                                    </select>
-                                                )}
-                                                {data.is_warranty_return && !order?.is_warranty_return && contextLoading && <p className="text-muted-foreground text-sm">Consultando garantias disponíveis…</p>}
-                                                {data.is_warranty_return && !order?.is_warranty_return && contextError && (
-                                                    <p className="text-sm text-red-600">Não foi possível consultar as garantias. Tente selecionar o aparelho novamente.</p>
-                                                )}
-                                                {data.is_warranty_return && !order?.is_warranty_return && !contextLoading && !contextError && eligibleWarrantyOrders.length === 0 && (
-                                                    <p className="text-sm text-amber-700">
-                                                        Não há outra OS entregue com garantia ativa para este cliente e equipamento.
-                                                    </p>
+                                                        onChange={(value) => setData('warranty_source_order_id', value)}
+                                                        search={warrantySearch}
+                                                        onSearchChange={setWarrantySearch}
+                                                        orders={eligibleWarrantyOrders}
+                                                        lookup={warrantySourceLookup}
+                                                        loading={contextLoading}
+                                                        error={contextError}
+                                                        hasEquipment={Boolean(data.customer_equipment_id)}
+                                                        emptyMessage="Não há outra OS entregue com garantia ativa para este cliente e equipamento."
+                                                    />
                                                 )}
                                                 {errors.warranty_source_order_id && (
                                                     <div className="text-sm text-red-500">{errors.warranty_source_order_id}</div>

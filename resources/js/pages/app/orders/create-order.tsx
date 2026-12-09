@@ -9,6 +9,7 @@ import { Card, CardContent, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import WarrantySourcePicker from '@/components/orders/warranty-source-picker';
 import { useOrderContextOptions } from '@/hooks/use-order-context-options';
 import AppLayout from '@/layouts/app-layout';
 import { focusFirstInvalidField } from '@/lib/form-errors';
@@ -134,11 +135,18 @@ export default function CreateOrder({
     };
 
     const selectedEquipment = optionsEquipment.find((option) => String(option.value) === String(data.equipment_id)) ?? null;
-    const { warrantySourceOrders, activeOrders, loading: contextLoading, error: contextError } = useOrderContextOptions(
-        data.customer_id,
-        data.equipment_id,
-        data.customer_equipment_id,
-    );
+    const [warrantySearch, setWarrantySearch] = useState('');
+    // Nova consulta a cada cliente/aparelho: o número buscado antes não vale para o novo contexto.
+    useEffect(() => setWarrantySearch(''), [data.customer_id, data.customer_equipment_id]);
+    const {
+        warrantySourceOrders,
+        warrantySourceLookup,
+        activeOrders,
+        loading: contextLoading,
+        error: contextError,
+    } = useOrderContextOptions(data.customer_id, data.equipment_id, data.customer_equipment_id, {
+        warrantySearch: data.is_warranty_return ? warrantySearch : '',
+    });
     const eligibleWarrantyOrders = warrantySourceOrders.filter(
         (item) => String(item.customer_id) === String(data.customer_id) && String(item.equipment_id) === String(data.equipment_id),
     );
@@ -371,35 +379,27 @@ export default function CreateOrder({
                                         checked={data.is_warranty_return}
                                         onChange={(event) => {
                                             setData('is_warranty_return', event.target.checked);
-                                            if (!event.target.checked) setData('warranty_source_order_id', '');
+                                            if (!event.target.checked) {
+                                                setData('warranty_source_order_id', '');
+                                                setWarrantySearch('');
+                                            }
                                         }}
                                     />
                                     Esta nova OS é um retorno em garantia de outra OS
                                 </label>
                                 {data.is_warranty_return && (
-                                    <select
+                                    <WarrantySourcePicker
                                         value={data.warranty_source_order_id}
-                                        onChange={(event) => setData('warranty_source_order_id', event.target.value)}
-                                        className="border-input bg-background h-10 rounded-md border px-3 text-sm"
-                                    >
-                                        <option value="">Selecione a OS de origem</option>
-                                        {eligibleWarrantyOrders.map((item) => (
-                                            <option key={item.id} value={item.id}>
-                                                OS #{item.order_number}
-                                                {item.model ? ` • ${item.model}` : ''} • garantia até{' '}
-                                                {item.warranty_expires_at ? new Date(item.warranty_expires_at).toLocaleDateString('pt-BR') : '-'}
-                                            </option>
-                                        ))}
-                                    </select>
-                                )}
-                                {data.is_warranty_return && contextLoading && <p className="text-muted-foreground text-sm">Consultando garantias disponíveis…</p>}
-                                {data.is_warranty_return && contextError && (
-                                    <p className="text-sm text-red-600 dark:text-red-400">Não foi possível consultar as garantias. Tente selecionar o aparelho novamente.</p>
-                                )}
-                                {data.is_warranty_return && !contextLoading && !contextError && eligibleWarrantyOrders.length === 0 && (
-                                    <p className="text-sm text-amber-700 dark:text-amber-300">
-                                        Não há OS entregue com garantia ativa para este cliente e equipamento.
-                                    </p>
+                                        onChange={(value) => setData('warranty_source_order_id', value)}
+                                        search={warrantySearch}
+                                        onSearchChange={setWarrantySearch}
+                                        orders={eligibleWarrantyOrders}
+                                        lookup={warrantySourceLookup}
+                                        loading={contextLoading}
+                                        error={contextError}
+                                        hasEquipment={Boolean(data.customer_equipment_id)}
+                                        emptyMessage="Não há OS entregue com garantia ativa para este cliente e equipamento."
+                                    />
                                 )}
                                 {errors.warranty_source_order_id && <div className="text-sm text-red-500">{errors.warranty_source_order_id}</div>}
                             </div>

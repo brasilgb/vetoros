@@ -80,6 +80,78 @@ class OrderControllerTest extends TestCase
         }
     }
 
+    public function test_number_mode_matches_only_the_order_number_and_ignores_customer_documents(): void
+    {
+        $order = Order::factory()->forTenant($this->tenant->id)->create(['order_number' => 404]);
+        $documentCustomer = Customer::factory()->forTenant($this->tenant->id)->create([
+            'cpfcnpj' => '11140422233',
+            'phone' => '(51) 99404-0404',
+            'whatsapp' => '51994040404',
+        ]);
+        $documentOrder = Order::factory()->forTenant($this->tenant->id)->create([
+            'order_number' => 900,
+            'customer_id' => $documentCustomer->id,
+        ]);
+
+        foreach (['404', '#404', 'OS #404', ' os 404 '] as $search) {
+            $this->get(route('app.orders.index', ['search' => $search, 'search_mode' => 'number']))
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page
+                    ->has('orders.data', 1)
+                    ->where('orders.data.0.id', $order->id)
+                    ->where('searchMode', 'number')
+                );
+        }
+
+        $generalIds = collect($this->get(route('app.orders.index', ['search' => '404', 'search_mode' => 'general']))
+            ->assertOk()
+            ->viewData('page')['props']['orders']['data'])->pluck('id')->all();
+        $this->assertContains($order->id, $generalIds);
+        $this->assertContains($documentOrder->id, $generalIds);
+
+        $this->get(route('app.orders.index', ['search' => 'abc', 'search_mode' => 'number']))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->has('orders.data', 0));
+    }
+
+    public function test_short_numbers_are_not_read_as_padded_ean_13_labels(): void
+    {
+        // "0000000000406" é um EAN-13 válido da OS 40; a busca "406" deve achar a OS 406.
+        $this->assertNotNull(Ean13::normalize('406'));
+        $order40 = Order::factory()->forTenant($this->tenant->id)->create(['order_number' => 40, 'model' => 'Modelo A']);
+        $order406 = Order::factory()->forTenant($this->tenant->id)->create(['order_number' => 406, 'model' => 'Modelo B']);
+
+        foreach (['number', 'general'] as $mode) {
+            $ids = collect($this->get(route('app.orders.index', ['search' => '406', 'search_mode' => $mode]))
+                ->assertOk()
+                ->viewData('page')['props']['orders']['data'])->pluck('id')->all();
+
+            $this->assertContains($order406->id, $ids, $mode);
+            $this->assertNotContains($order40->id, $ids, $mode);
+        }
+
+        $this->get(route('app.orders.index', ['search' => Ean13::fromNumber(40), 'search_mode' => 'number']))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->has('orders.data', 1)->where('orders.data.0.id', $order40->id));
+    }
+
+    public function test_number_search_reports_an_order_hidden_by_the_active_status_filter(): void
+    {
+        Order::factory()->forTenant($this->tenant->id)->create([
+            'order_number' => 404,
+            'service_status' => OrderStatus::DELIVERED,
+            'delivery_date' => now()->subDay(),
+        ]);
+
+        $this->get(route('app.orders.index', ['search' => '404', 'search_mode' => 'number', 'status' => OrderStatus::OPEN]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('orders.data', 0)
+                ->where('searchHiddenByFilters', 1)
+                ->where('status', (string) OrderStatus::OPEN)
+            );
+    }
+
     public function test_it_registers_initial_status_history_and_log_when_creating_an_order(): void
     {
         $customer = Customer::factory()->forTenant($this->tenant->id)->create();
@@ -1873,5 +1945,128 @@ class OrderControllerTest extends TestCase
             'delivery_forecast' => now()->addDays(7)->toDateString(),
             'observations' => $order->observations ? mb_substr($order->observations, 0, 500) : null,
         ], $overrides);
+    }
+
+    public function test_warranty_search_by_number_reaches_candidates_beyond_the_initial_list(): void
+    {
+        [$customer, $equipment, $device] = $this->warrantyContext();
+
+        foreach (range(1, 55) as $index) {
+            Order::factory()->forTenant($this->tenant->id)->create([
+                'order_number' => 1000 + $index,
+                'customer_id' => $customer->id, 'equipment_id' => $equipment->id, 'customer_equipment_id' => $device->id,
+                'delivery_date' => now()->subDays(60 - $index), 'warranty_days' => 90,
+                'warranty_expires_at' => now()->addDays(30 + $index),
+            ]);
+        }
+
+        $params = ['customer_id' => $customer->id, 'equipment_id' => $equipment->id, 'customer_equipment_id' => $device->id];
+
+        $initial = $this->getJson(route('app.orders.context-options', $params))->assertOk();
+        $this->assertCount(50, $initial->json('warrantySourceOrders'));
+        $this->assertNotContains(1001, $initial->json('warrantySourceOrders.*.order_number'));
+        $this->assertNull($initial->json('warrantySourceLookup'));
+
+        $this->getJson(route('app.orders.context-options', $params + ['warranty_search' => 'OS #1001']))
+            ->assertOk()
+            ->assertJsonPath('warrantySourceOrders.0.order_number', 1001)
+            ->assertJsonCount(1, 'warrantySourceOrders')
+            ->assertJsonPath('warrantySourceLookup.status', 'eligible');
+    }
+
+    public function test_warranty_search_explains_why_an_order_is_not_eligible(): void
+    {
+        [$customer, $equipment, $device] = $this->warrantyContext();
+        $otherDevice = CustomerEquipment::factory()->forTenant($this->tenant->id)->create(['customer_id' => $customer->id, 'equipment_id' => $equipment->id]);
+        $base = ['customer_id' => $customer->id, 'equipment_id' => $equipment->id, 'customer_equipment_id' => $device->id];
+        Order::factory()->forTenant($this->tenant->id)->create($base + ['order_number' => 501, 'delivery_date' => now()->subDay(), 'warranty_days' => null, 'warranty_expires_at' => null]);
+        Order::factory()->forTenant($this->tenant->id)->create($base + ['order_number' => 502, 'delivery_date' => now()->subDays(100), 'warranty_days' => 30, 'warranty_expires_at' => now()->subDays(70)]);
+        Order::factory()->forTenant($this->tenant->id)->create($base + ['order_number' => 503, 'delivery_date' => null, 'warranty_expires_at' => null]);
+        Order::factory()->forTenant($this->tenant->id)->create(['customer_equipment_id' => $otherDevice->id, 'order_number' => 504, 'delivery_date' => now()->subDay(), 'warranty_days' => 90, 'warranty_expires_at' => now()->addDays(89)] + $base);
+        $foreignCustomer = Customer::factory()->forTenant($this->tenant->id)->create();
+        Order::factory()->forTenant($this->tenant->id)->create(['customer_id' => $foreignCustomer->id, 'equipment_id' => $equipment->id, 'order_number' => 505, 'delivery_date' => now()->subDay(), 'warranty_expires_at' => now()->addDays(30)]);
+
+        $expected = ['501' => 'no_warranty', '502' => 'expired', '503' => 'not_delivered', '504' => 'other_equipment', '505' => 'not_found', 'xyz' => 'invalid'];
+
+        foreach ($expected as $search => $status) {
+            $this->getJson(route('app.orders.context-options', [
+                'customer_id' => $customer->id, 'equipment_id' => $equipment->id, 'customer_equipment_id' => $device->id, 'warranty_search' => $search,
+            ]))->assertOk()
+                ->assertJsonCount(0, 'warrantySourceOrders')
+                ->assertJsonPath('warrantySourceLookup.status', $status);
+        }
+    }
+
+    public function test_legacy_warranty_source_requires_a_model_that_identifies_only_the_selected_device(): void
+    {
+        [$customer, $equipment, $device] = $this->warrantyContext(['brand' => 'Samsung', 'model' => 'Galaxy A10']);
+        CustomerEquipment::factory()->forTenant($this->tenant->id)->create(['customer_id' => $customer->id, 'equipment_id' => $equipment->id, 'brand' => 'Samsung', 'model' => 'Galaxy S20']);
+        $legacy = fn (string $model, int $number) => Order::factory()->forTenant($this->tenant->id)->create([
+            'customer_id' => $customer->id, 'equipment_id' => $equipment->id, 'customer_equipment_id' => null,
+            'order_number' => $number, 'model' => $model,
+            'delivery_date' => now()->subDay(), 'warranty_days' => 90, 'warranty_expires_at' => now()->addDays(89),
+        ]);
+        $proven = $legacy(' samsung galaxy a10 ', 601);
+        $otherUnit = $legacy('Samsung Galaxy S20', 602);
+        $blank = $legacy('', 603);
+
+        $params = ['customer_id' => $customer->id, 'equipment_id' => $equipment->id, 'customer_equipment_id' => $device->id];
+        $ids = $this->getJson(route('app.orders.context-options', $params))->assertOk()->json('warrantySourceOrders.*.id');
+        $this->assertSame([$proven->id], $ids);
+        $this->getJson(route('app.orders.context-options', $params + ['warranty_search' => '603']))
+            ->assertJsonPath('warrantySourceLookup.status', 'legacy_unproven');
+
+        foreach ([$otherUnit, $blank] as $source) {
+            $this->post(route('app.orders.store'), $this->warrantyReturnPayload($customer, $equipment, $device, $source))
+                ->assertSessionHasErrors('warranty_source_order_id');
+        }
+
+        $this->post(route('app.orders.store'), $this->warrantyReturnPayload($customer, $equipment, $device, $proven))
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('app.orders.index'));
+        $this->assertSame($proven->id, Order::query()->where('is_warranty_return', true)->value('warranty_source_order_id'));
+    }
+
+    public function test_warranty_return_cannot_link_a_source_order_from_another_tenant(): void
+    {
+        [$customer, $equipment, $device] = $this->warrantyContext();
+        $foreignTenant = Tenant::factory()->create();
+        $foreignSource = Order::factory()->forTenant($foreignTenant->id)->create([
+            'customer_id' => $customer->id, 'equipment_id' => $equipment->id, 'customer_equipment_id' => $device->id,
+            'order_number' => 777, 'delivery_date' => now()->subDay(), 'warranty_days' => 90, 'warranty_expires_at' => now()->addDays(89),
+        ]);
+
+        $this->getJson(route('app.orders.context-options', [
+            'customer_id' => $customer->id, 'equipment_id' => $equipment->id, 'customer_equipment_id' => $device->id, 'warranty_search' => '777',
+        ]))->assertOk()->assertJsonCount(0, 'warrantySourceOrders')->assertJsonPath('warrantySourceLookup.status', 'not_found');
+
+        $this->post(route('app.orders.store'), $this->warrantyReturnPayload($customer, $equipment, $device, $foreignSource))
+            ->assertSessionHasErrors('warranty_source_order_id');
+    }
+
+    /** @return array{0: Customer, 1: Equipment, 2: CustomerEquipment} */
+    private function warrantyContext(array $deviceAttributes = []): array
+    {
+        $customer = Customer::factory()->forTenant($this->tenant->id)->create();
+        $equipment = Equipment::factory()->forTenant($this->tenant->id)->create();
+        $device = CustomerEquipment::factory()->forTenant($this->tenant->id)->create($deviceAttributes + ['customer_id' => $customer->id, 'equipment_id' => $equipment->id]);
+
+        return [$customer, $equipment, $device];
+    }
+
+    private function warrantyReturnPayload(Customer $customer, Equipment $equipment, CustomerEquipment $device, Order $source): array
+    {
+        return [
+            'customer_id' => $customer->id,
+            'equipment_id' => $equipment->id,
+            'customer_equipment_id' => $device->id,
+            'model' => trim($device->brand.' '.$device->model),
+            'defect' => 'Retorno em garantia',
+            'service_status' => OrderStatus::OPEN,
+            'user_id' => $this->user->id,
+            'delivery_forecast' => now()->addDays(7)->toDateString(),
+            'is_warranty_return' => true,
+            'warranty_source_order_id' => $source->id,
+        ];
     }
 }
