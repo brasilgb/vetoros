@@ -12,12 +12,17 @@ use App\Http\Controllers\App\TechnicianPushTokenController;
 use App\Http\Controllers\App\TechnicianScheduleController;
 use App\Http\Controllers\App\UserController;
 use App\Http\Controllers\EfiWebhookController;
+use App\Http\Controllers\Integration\InternalMonitorConnectionsController;
 use App\Http\Controllers\Integration\RegistrationCheckController;
 use App\Http\Controllers\Integration\SpedyWebhookController;
 use App\Http\Controllers\Integration\WahaWebhookController;
 use App\Http\Middleware\EnsureTenantApiUser;
 use App\Http\Middleware\VerifyCrmIntegrationToken;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/internal/v1/monitor/connections', InternalMonitorConnectionsController::class)
+    ->middleware('throttle:60,1')
+    ->name('api.internal.v1.monitor.connections');
 
 /*
 |--------------------------------------------------------------------------

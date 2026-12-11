@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'monitor' => [
+        'token' => env('A1_MONITOR_API_TOKEN'),
+    ],
     'vetorchat' => [
         'widget_key' => env('VETORCHAT_WIDGET_KEY'),
         'script_url' => env('VETORCHAT_SCRIPT_URL', 'https://vetorleads.com.br/widget.js'),
