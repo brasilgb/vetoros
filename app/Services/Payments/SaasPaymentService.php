@@ -210,10 +210,12 @@ class SaasPaymentService
                 return $existing;
             }
 
+            $this->releasePendingPix($target);
             $this->assertNoPendingPayment($target);
 
             $expireAt = $target->dueDate->copy()->startOfDay();
-            if ($expireAt->lt(now()->startOfDay())) {
+            // Plano não tem vencimento próprio (dueDate é hoje): boleto vencendo no dia não dá tempo de pagar.
+            if ($target->plan || $expireAt->lt(now()->startOfDay())) {
                 $expireAt = now()->startOfDay()->addDays(self::LATE_BILLET_DAYS);
             }
 
@@ -871,6 +873,32 @@ class SaasPaymentService
             ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))->exists()) {
             throw ValidationException::withMessages(['payment' => 'Já existe um pagamento aguardando confirmação. Consulte essa cobrança antes de gerar outra.']);
         }
+    }
+
+    /**
+     * Troca de Pix para boleto: o Pix em aberto é consultado e removido na Efí antes de o boleto existir, para
+     * nunca haver dois meios pagáveis. Falha da Efí (inclusive Pix pago nesse intervalo) impede o boleto. O
+     * caminho inverso segue bloqueado: um boleto pode já estar pago e ainda em compensação.
+     */
+    private function releasePendingPix(SaasPaymentTarget $target): void
+    {
+        $this->pendingFor($target)
+            ->where('gateway', Payment::GATEWAY_EFI)
+            ->where('method', SaasPaymentSetting::METHOD_PIX)
+            ->get()
+            ->each(function (Payment $pix) {
+                $pix = $this->reconcile($pix);
+
+                if ($pix->isSettled()) {
+                    throw ValidationException::withMessages(['payment' => 'O Pix desta cobrança já foi pago. Atualize a página.']);
+                }
+                if (! $pix->isPending()) {
+                    return;
+                }
+
+                $this->pix->removeCharge($pix->payment_id);
+                $pix->forceFill(['status' => Payment::STATUS_CANCELLED, 'error' => 'Cancelado: cliente trocou o Pix por boleto.'])->save();
+            });
     }
 
     private function store(SaasPaymentTarget $target, string $method, string $providerId, string $reference, array $extra): Payment
