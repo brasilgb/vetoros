@@ -51,6 +51,9 @@
                                 <tr><td style="padding:4px 0;"><strong>Valor contratado:</strong> R$ {{ number_format((float) $charge->amount, 2, ',', '.') }}</td></tr>
                                 <tr><td style="padding:4px 0;"><strong>Vencimento:</strong> {{ $charge->due_date->format('d/m/Y') }}</td></tr>
                                 <tr><td style="padding:4px 0;"><strong>Situação:</strong> {{ $charge->statusLabel() }}</td></tr>
+                                @if ($charge->paymentMethodLabel())
+                                    <tr><td style="padding:4px 0;"><strong>Forma de pagamento:</strong> {{ $charge->paymentMethodLabel() }}</td></tr>
+                                @endif
                             </table>
 
                             @if ($charge->isOpen())

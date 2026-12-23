@@ -13,12 +13,13 @@ use Illuminate\Support\Str;
 
 class SubscriptionInvoiceService
 {
-    public function sendPaidInvoice(Payment $payment, Tenant $tenant, Plan $plan): void
+    /** Devolve se o servidor de e-mail aceitou a fatura agora. `force` reenvia uma já enviada (ação do RootAdmin). */
+    public function sendPaidInvoice(Payment $payment, Tenant $tenant, Plan $plan, bool $force = false): bool
     {
         $payment->refresh();
 
-        if ($payment->invoice_email_sent_at) {
-            return;
+        if ($payment->invoice_email_sent_at && ! $force) {
+            return false;
         }
 
         $email = trim((string) $tenant->email);
@@ -28,7 +29,7 @@ class SubscriptionInvoiceService
                 'invoice_email_error' => 'E-mail do tenant inválido para envio da fatura.',
             ]);
 
-            return;
+            return false;
         }
 
         $fiscalDocument = $this->resolveFiscalDocument($payment, $tenant, $plan);
@@ -41,6 +42,8 @@ class SubscriptionInvoiceService
                 'invoice_email_sent_at' => now(),
                 'invoice_email_error' => null,
             ]);
+
+            return true;
         } catch (\Throwable $exception) {
             $payment->update([
                 'invoice_email' => $email,
@@ -52,6 +55,8 @@ class SubscriptionInvoiceService
                 'tenant_id' => $tenant->id,
                 'error' => $exception->getMessage(),
             ]);
+
+            return false;
         }
     }
 

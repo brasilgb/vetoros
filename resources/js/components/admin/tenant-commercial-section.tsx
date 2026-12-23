@@ -38,7 +38,19 @@ type Charge = {
     fiscal_document: { id: number; status: string; number: string | null; error_message: string | null } | null;
 };
 
+type PlanPayment = {
+    id: number;
+    plan_name: string | null;
+    amount: string;
+    method_label: string | null;
+    paid_at: string;
+    invoice_email: string | null;
+    invoice_sent_at: string | null;
+    invoice_error: string | null;
+};
+
 export type Commercial = {
+    plan_payments: PlanPayment[];
     billing_mode: 'plan' | 'custom';
     periodicities: { value: number; label: string }[];
     contract: {
@@ -65,6 +77,54 @@ export type Commercial = {
 type Action = { kind: 'pay' | 'refund' | 'adjust'; charge: Charge } | { kind: 'revert' } | null;
 
 const date = (value: string | null) => (value ? moment(value).format('DD/MM/YYYY') : '-');
+
+/** Pagamentos de plano confirmados e a situação do e-mail da fatura de cada um. */
+export function PlanInvoicesPanel({ tenantId, payments }: { tenantId: number; payments: PlanPayment[] }) {
+    const [sendingId, setSendingId] = useState<number | null>(null);
+
+    if (payments.length === 0) {
+        return <p className="text-muted-foreground text-sm">Nenhum pagamento de plano confirmado. A fatura é enviada quando o pagamento confirma.</p>;
+    }
+
+    const send = (payment: PlanPayment) =>
+        router.post(
+            route('admin.tenants.payments.resend-invoice', [tenantId, payment.id]),
+            {},
+            { preserveScroll: true, preserveState: true, onStart: () => setSendingId(payment.id), onFinish: () => setSendingId(null) },
+        );
+
+    return (
+        <ul className="divide-y rounded-md border">
+            {payments.map((payment) => (
+                <li key={payment.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
+                    <div className="min-w-0 text-sm">
+                        <p className="font-medium">
+                            {formatBRL(payment.amount)} · {payment.method_label ?? 'Meio não informado'}
+                        </p>
+                        <p className="text-muted-foreground text-xs">
+                            {payment.plan_name ?? 'Plano não informado'} · pago em {date(payment.paid_at)}
+                        </p>
+                        {payment.invoice_sent_at ? (
+                            <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                                Fatura enviada em {moment(payment.invoice_sent_at).format('DD/MM/YYYY HH:mm')} para {payment.invoice_email}
+                            </p>
+                        ) : (
+                            !payment.invoice_error && <p className="text-xs text-amber-700 dark:text-amber-400">Fatura não enviada</p>
+                        )}
+                        {payment.invoice_error && (
+                            <p className="text-xs break-words text-rose-600 dark:text-rose-400">Falha no último envio: {payment.invoice_error}</p>
+                        )}
+                    </div>
+                    <Button type="button" size="sm" variant="outline" disabled={sendingId !== null} onClick={() => send(payment)}>
+                        {sendingId === payment.id && <Loader2 className="size-4 animate-spin" />}
+                        {payment.invoice_sent_at ? 'Reenviar fatura' : 'Enviar fatura'}
+                    </Button>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
 const fiscalLabels: Record<string, string> = {
     processing: 'Em processamento',
     contingency: 'Contingência',
@@ -378,8 +438,8 @@ export function CommercialChargesPanel({ ctl }: { ctl: TenantCommercialControlle
             {commercial.next_charge ? (
                 <p className="text-sm">
                     Próxima cobrança: <strong>{formatBRL(commercial.next_charge.amount)}</strong> com vencimento em{' '}
-                    <strong>{date(commercial.next_charge.due_date)}</strong> (gerada a partir de{' '}
-                    {date(commercial.next_charge.generated_from)}). Acesso válido até {date(commercial.expires_at)}.
+                    <strong>{date(commercial.next_charge.due_date)}</strong> (gerada a partir de {date(commercial.next_charge.generated_from)}).
+                    Acesso válido até {date(commercial.expires_at)}.
                 </p>
             ) : (
                 <p className="text-muted-foreground text-sm">Nenhuma cobrança programada.</p>

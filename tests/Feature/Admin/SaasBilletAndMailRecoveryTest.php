@@ -15,6 +15,7 @@ use App\Services\Commercial\SaasContractService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Mail;
+use Inertia\Testing\AssertableInertia;
 use Tests\Concerns\FakesEfi;
 use Tests\TestCase;
 
@@ -117,11 +118,7 @@ class SaasBilletAndMailRecoveryTest extends TestCase
 
     public function test_failed_invoices_are_listed_and_resent_only_with_send(): void
     {
-        $payment = Payment::query()->create([
-            'tenant_id' => $this->tenant->id, 'plan_id' => $this->plan->id, 'gateway' => 'efi', 'method' => 'billet', 'payment_id' => '900',
-            'reference' => 'VOSB900', 'amount' => '1200.00', 'status' => 'paid', 'paid_at' => now(), 'idempotency_key' => 'efi-900',
-            'invoice_email_error' => '535 authentication failed',
-        ]);
+        $payment = $this->paidPlanPayment(['invoice_email_error' => '535 authentication failed']);
         $charge = $this->paidContractChargeWithExhaustedRetries();
 
         $this->artisan('vetoros:resend-failed-invoices')->assertSuccessful();
@@ -136,6 +133,70 @@ class SaasBilletAndMailRecoveryTest extends TestCase
         // Reexecutar não duplica.
         $this->artisan('vetoros:resend-failed-invoices', ['--send' => true])->assertSuccessful();
         Mail::assertSentCount(2);
+    }
+
+    public function test_invoice_email_shows_how_it_was_paid(): void
+    {
+        $payment = $this->paidPlanPayment(['method' => 'billet', 'paid_at' => '2026-10-15 02:30:00']);
+        $html = fn () => (new SubscriptionInvoicePaidMail($this->tenant, $this->plan, $payment))->render();
+
+        $this->assertStringContainsString('Boleto bancário', $html());
+        // Horário de Brasília, não UTC.
+        $this->assertStringContainsString('14/10/2026 23:30', $html());
+        $this->assertStringNotContainsString('PIX', $html());
+        $this->assertStringNotContainsString('Prévia com dados', $html());
+
+        $payment->forceFill(['method' => 'card', 'details' => ['card_mask' => 'XXXXXXXXXXXX1111']]);
+        $this->assertStringContainsString('Cartão de crédito final 1111', $html());
+        $payment->forceFill(['method' => 'pix', 'details' => null]);
+        $this->assertStringContainsString('Forma de pagamento:</strong> Pix', $html());
+    }
+
+    public function test_preview_by_method_is_marked_as_sample(): void
+    {
+        $this->paidPlanPayment();
+        $root = $this->root();
+
+        $this->actingAs($root)->get(route('admin.tenants.subscription-invoice-email-preview', ['tenant' => $this->tenant, 'method' => 'billet']))
+            ->assertOk()->assertSee('Boleto bancário')->assertSee('Prévia com dados de exemplo');
+        $this->get(route('admin.tenants.subscription-invoice-email-preview', $this->tenant))->assertOk()->assertDontSee('Prévia com dados de exemplo');
+    }
+
+    public function test_root_admin_sees_delivery_status_and_can_resend_plan_invoice(): void
+    {
+        $payment = $this->paidPlanPayment(['invoice_email_error' => '535 authentication failed']);
+        $root = $this->root();
+
+        $this->actingAs($root)->get(route('admin.tenants.show', $this->tenant))->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->has('commercial.plan_payments', 1)
+                ->where('commercial.plan_payments.0.method_label', 'Boleto bancário')
+                ->where('commercial.plan_payments.0.invoice_sent_at', null)
+                ->where('commercial.plan_payments.0.invoice_error', '535 authentication failed'));
+
+        $this->post(route('admin.tenants.payments.resend-invoice', [$this->tenant, $payment]))->assertSessionHas('success');
+        $this->assertNotNull($payment->refresh()->invoice_email_sent_at);
+        $this->assertNull($payment->invoice_email_error);
+        $this->post(route('admin.tenants.payments.resend-invoice', [$this->tenant, $payment]))->assertSessionHas('success');
+        Mail::assertSent(SubscriptionInvoicePaidMail::class, 2);
+
+        $this->post(route('admin.tenants.payments.resend-invoice', [$this->makeTenant('outro@example.test'), $payment]))->assertSessionHas('error');
+        $payment->forceFill(['status' => 'pending'])->save();
+        $this->post(route('admin.tenants.payments.resend-invoice', [$this->tenant, $payment]))->assertSessionHas('error');
+        Mail::assertSent(SubscriptionInvoicePaidMail::class, 2);
+    }
+
+    private function root(): User
+    {
+        return User::factory()->create(['tenant_id' => null, 'user_number' => null, 'roles' => User::ROLE_ROOT_APP]);
+    }
+
+    private function paidPlanPayment(array $attributes = []): Payment
+    {
+        return Payment::query()->create([
+            'tenant_id' => $this->tenant->id, 'plan_id' => $this->plan->id, 'gateway' => 'efi', 'method' => 'billet', 'payment_id' => '900',
+            'reference' => 'VOSB900', 'amount' => '1200.00', 'status' => 'paid', 'paid_at' => now(), 'idempotency_key' => 'efi-900',
+            ...$attributes,
+        ]);
     }
 
     private function paidContractChargeWithExhaustedRetries(): TenantSubscriptionCharge

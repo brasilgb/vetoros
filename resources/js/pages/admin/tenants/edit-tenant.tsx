@@ -3,6 +3,7 @@ import {
     CommercialContractPanel,
     CommercialDialogs,
     commercialFieldTabs,
+    PlanInvoicesPanel,
     SaasInvoicePanel,
     useTenantCommercial,
     type Commercial,
@@ -87,6 +88,12 @@ const emailScenarios = [
     { key: 'expires_today', label: 'Vence hoje' },
     { key: 'grace', label: 'Carência' },
     { key: 'blocked', label: 'Bloqueada' },
+];
+
+const invoicePreviews = [
+    { method: 'pix', label: 'Pix' },
+    { method: 'billet', label: 'Boleto' },
+    { method: 'card', label: 'Cartão' },
 ];
 
 const moduleLabels: { key: keyof NonNullable<Modules>; label: string }[] = [
@@ -310,6 +317,9 @@ export default function EditTenant({
                         <Section title="Cobranças">
                             <CommercialChargesPanel ctl={ctl} />
                         </Section>
+                        <Section title="Faturas do plano" description="Pagamentos confirmados e o envio da fatura por e-mail ao cliente.">
+                            <PlanInvoicesPanel tenantId={tenant.id} payments={commercial.plan_payments} />
+                        </Section>
                         <Section
                             title="Comunicações de assinatura"
                             description="Prévia abre o modelo sem enviar; Enviar dispara o e-mail real ao cliente."
@@ -335,11 +345,23 @@ export default function EditTenant({
                                     </div>
                                 ))}
                             </div>
-                            <Button variant="link" size="sm" className="px-0" asChild>
-                                <a href={route('admin.tenants.subscription-invoice-email-preview', tenant.id)} target="_blank" rel="noreferrer">
-                                    Prévia do e-mail de fatura paga <ExternalLink className="size-3" />
-                                </a>
-                            </Button>
+                            <div className="flex flex-wrap items-center gap-x-4">
+                                <span className="text-sm">Prévia da fatura paga:</span>
+                                {invoicePreviews.map((preview) => (
+                                    <Button key={preview.method} variant="link" size="sm" className="px-0" asChild>
+                                        <a
+                                            href={route('admin.tenants.subscription-invoice-email-preview', {
+                                                tenant: tenant.id,
+                                                method: preview.method,
+                                            })}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                        >
+                                            {preview.label} <ExternalLink className="size-3" />
+                                        </a>
+                                    </Button>
+                                ))}
+                            </div>
                         </Section>
                     </TabsContent>
 

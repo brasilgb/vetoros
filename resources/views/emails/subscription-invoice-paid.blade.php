@@ -11,7 +11,9 @@
     @php
         $logoPath = public_path('images/vetor.png');
         $logoUrl = file_exists($logoPath) ? asset('images/vetor.png') : null;
-        $paidAt = $payment->paid_at ?? $payment->updated_at ?? now();
+        // A aplicação roda em UTC; o cliente lê o horário de Brasília.
+        $paidAt = ($payment->paid_at ?? $payment->updated_at ?? now())->copy()->timezone('America/Sao_Paulo');
+        $methodLabel = $payment->methodLabel();
         $paymentStatusLabel = [
             'paid' => 'Pago',
             'approved' => 'Aprovado',
@@ -24,7 +26,7 @@
     @endphp
 
     <div style="display:none;max-height:0;overflow:hidden;opacity:0;">
-        Recebemos o pagamento PIX da sua assinatura VetorOS.
+        Recebemos o pagamento da sua assinatura VetorOS{{ $methodLabel ? ' ('.$methodLabel.')' : '' }}.
     </div>
 
     <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background:#f3f4f6;padding:40px 0;">
@@ -44,10 +46,15 @@
 
                     <tr>
                         <td style="padding:36px;color:#374151;">
+                            @if (! $payment->exists)
+                                <p style="margin:0 0 20px 0;padding:12px 16px;border-radius:8px;background:#fef3c7;color:#92400e;font-size:14px;">
+                                    <strong>Prévia com dados de exemplo.</strong> Nenhum pagamento foi recebido e nenhum e-mail foi enviado.
+                                </p>
+                            @endif
                             <h2 style="margin-top:0;font-size:20px;color:#111827;">Pagamento confirmado</h2>
 
                             <p style="font-size:15px;line-height:1.6;margin:14px 0;">
-                                Olá, {{ $tenant->name }}. Recebemos o pagamento PIX da assinatura do
+                                Olá, {{ $tenant->name }}. Recebemos o pagamento da assinatura do
                                 <strong>VetorOS</strong> e o acesso da empresa foi liberado/renovado.
                             </p>
 
@@ -62,6 +69,11 @@
                                 <tr>
                                     <td style="padding:4px 0;"><strong>Valor pago:</strong> R$ {{ number_format((float) $payment->amount, 2, ',', '.') }}</td>
                                 </tr>
+                                @if ($methodLabel)
+                                    <tr>
+                                        <td style="padding:4px 0;"><strong>Forma de pagamento:</strong> {{ $methodLabel }}</td>
+                                    </tr>
+                                @endif
                                 <tr>
                                     <td style="padding:4px 0;"><strong>Pagamento:</strong> {{ $payment->payment_id }}</td>
                                 </tr>

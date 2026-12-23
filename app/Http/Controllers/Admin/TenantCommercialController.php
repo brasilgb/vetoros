@@ -5,15 +5,18 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Admin\AdminFiscalDocument;
 use App\Models\Admin\AdminFiscalSetting;
+use App\Models\Admin\Plan;
 use App\Models\Admin\TenantCommercialContract;
 use App\Models\Admin\TenantSubscriptionCharge;
 use App\Models\App\FiscalDocument;
+use App\Models\App\Payment;
 use App\Models\Tenant;
 use App\Services\Commercial\SaasContractService;
 use App\Services\Fiscal\FiscalEmissionException;
 use App\Services\Fiscal\FiscalValidationException;
 use App\Services\Fiscal\SaasInvoiceService;
 use App\Services\Fiscal\Spedy\SpedyException;
+use App\Services\SubscriptionInvoiceService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -44,7 +47,26 @@ class TenantCommercialController extends Controller
             ->limit(24)
             ->get();
 
+        $planPayments = Payment::query()
+            ->where('tenant_id', $tenant->id)
+            ->whereNull('tenant_subscription_charge_id')
+            ->settled()
+            ->with('plan:id,name')
+            ->latest('id')
+            ->limit(24)
+            ->get();
+
         return [
+            'plan_payments' => $planPayments->map(fn (Payment $payment) => [
+                'id' => $payment->id,
+                'plan_name' => $payment->plan?->name,
+                'amount' => (string) $payment->amount,
+                'method_label' => $payment->methodLabel(),
+                'paid_at' => $payment->settledAt()->toIso8601String(),
+                'invoice_email' => $payment->invoice_email,
+                'invoice_sent_at' => $payment->invoice_email_sent_at?->toIso8601String(),
+                'invoice_error' => $payment->invoice_email_error,
+            ]),
             'billing_mode' => $tenant->billing_mode ?? Tenant::BILLING_PLAN,
             'periodicities' => collect(TenantCommercialContract::PERIODICITIES)->map(fn ($label, $months) => ['value' => $months, 'label' => $label])->values(),
             'contract' => $contract ? [
@@ -89,7 +111,7 @@ class TenantCommercialController extends Controller
                     'status' => $charge->status,
                     'status_label' => $charge->statusLabel(),
                     'paid_at' => $charge->paid_at?->toIso8601String(),
-                    'payment_method' => $charge->payment_method,
+                    'payment_method' => $charge->paymentMethodLabel(),
                     'refund_reason' => $charge->refund_reason,
                     'invoice_sent_at' => $charge->invoice_sent_at?->toIso8601String(),
                     'last_invoice_error' => $lastInvoice?->status === 'failed' ? $lastInvoice->error : null,
@@ -213,6 +235,21 @@ class TenantCommercialController extends Controller
         return $delivery->status === 'sent'
             ? back()->with('success', "Fatura enviada para {$delivery->email}.")
             : back()->with('error', 'Falha no envio da fatura (registrada). A cobrança não foi alterada.');
+    }
+
+    /** Envia ou reenvia a fatura de um pagamento de plano já quitado; nunca altera o pagamento. */
+    public function resendPlanInvoice(Tenant $tenant, Payment $payment, SubscriptionInvoiceService $invoices): RedirectResponse
+    {
+        abort_unless((int) $payment->tenant_id === (int) $tenant->id && ! $payment->tenant_subscription_charge_id, 404);
+
+        $plan = Plan::query()->find($payment->billedPlanId());
+        if (! $payment->isSettled() || ! $plan) {
+            return back()->with('error', 'A fatura só pode ser enviada para um pagamento confirmado e com plano.');
+        }
+
+        return $invoices->sendPaidInvoice($payment, $tenant, $plan, force: true)
+            ? back()->with('success', "Fatura enviada para {$payment->invoice_email}.")
+            : back()->with('error', 'Falha no envio da fatura (registrada). O pagamento não foi alterado.');
     }
 
     public function emit(Tenant $tenant, TenantSubscriptionCharge $charge): RedirectResponse

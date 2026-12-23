@@ -87,6 +87,19 @@ class TenantSubscriptionCharge extends Model
         return self::STATUS_LABELS[$this->status] ?? $this->status;
     }
 
+    /** Meio que quitou a cobrança (rótulos gravados por SaasPaymentService::settle e pelo registro manual). */
+    public function paymentMethodLabel(): ?string
+    {
+        return match ($this->payment_method) {
+            'efi_pix' => 'Pix',
+            'efi_boleto' => 'Boleto bancário',
+            'efi_cartao' => 'Cartão de crédito',
+            'efi_recorrente' => 'Cartão de crédito (recorrente)',
+            'manual' => 'Registro manual',
+            default => $this->payment_method,
+        };
+    }
+
     /** Próximo dia depois do ciclo: até quando o pagamento cobre o acesso. */
     public function coverageUntil(): Carbon
     {

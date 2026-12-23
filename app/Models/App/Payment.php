@@ -4,6 +4,7 @@ namespace App\Models\App;
 
 use App\Models\Admin\AdminFiscalDocument;
 use App\Models\Admin\Plan;
+use App\Models\Admin\SaasPaymentSetting;
 use App\Models\Admin\TenantSubscriptionCharge;
 use App\Models\Tenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -116,6 +117,21 @@ class Payment extends Model
     public function scopeSettled($query)
     {
         return $query->whereIn('status', [self::STATUS_PAID, self::STATUS_APPROVED]);
+    }
+
+    /** Meio de pagamento para o cliente; null no histórico sem o meio gravado. */
+    public function methodLabel(): ?string
+    {
+        $label = match ($this->method) {
+            SaasPaymentSetting::METHOD_PIX => 'Pix',
+            SaasPaymentSetting::METHOD_BILLET => 'Boleto bancário',
+            SaasPaymentSetting::METHOD_CARD => 'Cartão de crédito',
+            SaasPaymentSetting::METHOD_CARD_SUBSCRIPTION => 'Cartão de crédito (recorrente)',
+            default => null,
+        };
+        $lastDigits = substr((string) preg_replace('/\D/', '', (string) ($this->details['card_mask'] ?? '')), -4);
+
+        return $label && str_starts_with((string) $this->method, 'card') && $lastDigits !== '' ? $label.' final '.$lastDigits : $label;
     }
 
     /** Plano pago: coluna própria; no histórico, o plano gravado na referência externa. */

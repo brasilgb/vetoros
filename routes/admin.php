@@ -34,6 +34,7 @@ Route::post('/tenants/{tenant}/charges/{charge}/refund', [TenantCommercialContro
 Route::post('/tenants/{tenant}/charges/{charge}/adjust', [TenantCommercialController::class, 'adjust'])->name('tenants.charges.adjust');
 Route::post('/tenants/{tenant}/charges/{charge}/emit', [TenantCommercialController::class, 'emit'])->name('tenants.charges.emit');
 Route::post('/tenants/{tenant}/charges/{charge}/resend-invoice', [TenantCommercialController::class, 'resendInvoice'])->middleware('throttle:10,1')->name('tenants.charges.resend-invoice');
+Route::post('/tenants/{tenant}/payments/{payment}/resend-invoice', [TenantCommercialController::class, 'resendPlanInvoice'])->middleware('throttle:10,1')->name('tenants.payments.resend-invoice');
 Route::post('/tenants/{tenant}/charges/{charge}/resend-fiscal', [TenantCommercialController::class, 'resendFiscal'])->middleware('throttle:10,1')->name('tenants.charges.resend-fiscal');
 // Modo Suporte (VETOR-STABILIZE-03): entrar no painel da empresa com a própria identidade.
 Route::post('/tenants/{tenant}/support', [SupportSessionController::class, 'store'])->middleware('throttle:5,1')->name('tenants.support.start');

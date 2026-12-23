@@ -8,6 +8,7 @@ use App\Mail\SubscriptionInvoicePaidMail;
 use App\Mail\SubscriptionStatusMail;
 use App\Models\Admin\Period;
 use App\Models\Admin\Plan;
+use App\Models\Admin\SaasPaymentSetting;
 use App\Models\App\Other;
 use App\Models\App\Payment;
 use App\Models\Tenant;
@@ -16,6 +17,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
@@ -313,14 +315,16 @@ class TenantController extends Controller
         return new SubscriptionStatusMail($tenant, $notice);
     }
 
-    public function previewSubscriptionInvoiceEmail(Tenant $tenant)
+    /** Prévia da fatura paga: o último pagamento real ou, com `method`, um exemplo daquele meio. */
+    public function previewSubscriptionInvoiceEmail(Request $request, Tenant $tenant)
     {
+        $method = $request->validate(['method' => ['nullable', Rule::in(array_keys(SaasPaymentSetting::METHODS))]])['method'] ?? null;
         $tenant->load('plan', 'latestAdminFiscalDocument');
         $plan = $tenant->plan ?? Plan::query()->where('value', '>', 0)->first();
 
         abort_unless($plan, 422, 'Nao foi possivel gerar a previa sem um plano pago.');
 
-        $payment = Payment::query()
+        $payment = $method ? null : Payment::query()
             ->where('tenant_id', $tenant->id)
             ->settled()
             ->latest()
@@ -330,7 +334,7 @@ class TenantController extends Controller
             $payment = new Payment([
                 'tenant_id' => $tenant->id,
                 'gateway' => Payment::GATEWAY_EFI,
-                'method' => 'pix',
+                'method' => $method ?? SaasPaymentSetting::METHOD_PIX,
                 'payment_id' => 'preview-'.$tenant->id,
                 'amount' => (float) ($plan->value ?? 0),
                 'status' => Payment::STATUS_PAID,
