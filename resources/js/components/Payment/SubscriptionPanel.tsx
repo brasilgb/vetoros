@@ -257,8 +257,8 @@ export default function SubscriptionPanel({
 
             {payable && !unavailable && (
                 <p className="text-muted-foreground text-xs">
-                    Pague por Pix, boleto ou cartão. Pix e cartão liberam após a confirmação. O primeiro boleto de cada renovação libera o acesso
-                    enquanto compensa. Não é preciso enviar comprovante.
+                    Pague por Pix, boleto ou cartão. Pix e cartão liberam após a confirmação. Com a assinatura vencida, o primeiro boleto libera o
+                    acesso por 3 dias úteis enquanto compensa. Não é preciso enviar comprovante.
                 </p>
             )}
         </div>

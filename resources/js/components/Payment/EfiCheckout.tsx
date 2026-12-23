@@ -299,7 +299,7 @@ export default function EfiCheckout({
                         <p className="font-medium">
                             Acesso liberado até {new Date(`${result.access_released_until}T12:00:00`).toLocaleDateString('pt-BR')}
                         </p>
-                        <p className="text-sm">Pague o boleto até o vencimento para não perder o acesso.</p>
+                        <p className="text-sm">Se o banco não confirmar o pagamento até essa data, o sistema é bloqueado. Pague o quanto antes.</p>
                         <a href={route('app.dashboard')} className="mt-2 inline-block text-sm font-semibold underline">
                             Acessar o sistema
                         </a>

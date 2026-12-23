@@ -50,8 +50,8 @@ class SaasPaymentService
 
     private const LATE_BILLET_DAYS = 2;
 
-    /** Dias úteis de acesso depois do vencimento do boleto, para o banco compensar. */
-    private const BILLET_CLEARING_WEEKDAYS = 3;
+    /** Dias úteis de acesso, contados da liberação, à espera da compensação do boleto. */
+    private const BILLET_RELEASE_WEEKDAYS = 3;
 
     public function __construct(
         private readonly SaasContractService $contracts,
@@ -258,17 +258,17 @@ class SaasPaymentService
     }
 
     /**
-     * Acesso sem esperar a confirmação: vale até o vencimento do boleto mais a compensação. Uma liberação por
-     * ciclo: só há outra depois que a assinatura é estendida (Tenant::booted), senão bastaria gerar boletos
+     * Acesso sem esperar a confirmação, para assinatura já vencida: 3 dias úteis a partir da liberação; sem
+     * compensar até lá, bloqueia. Assinatura em dia não precisa e não gasta a liberação. Uma por ciclo: só há outra depois que a assinatura é estendida (Tenant::booted), senão bastaria gerar boletos
      * sem pagar. O boleto automático do agendador não libera.
      */
     private function releaseForBillet(Payment $payment): void
     {
-        $until = $payment->due_date->copy()->addWeekdays(self::BILLET_CLEARING_WEEKDAYS);
+        $until = now()->startOfDay()->addWeekdays(self::BILLET_RELEASE_WEEKDAYS);
 
         DB::transaction(function () use ($payment, $until) {
             $tenant = Tenant::query()->lockForUpdate()->findOrFail($payment->tenant_id);
-            if ($tenant->provisional_access_until !== null) {
+            if ($tenant->provisional_access_until !== null || $tenant->subscriptionBucket() === Tenant::SUBSCRIPTION_ACTIVE) {
                 return;
             }
 
