@@ -135,6 +135,50 @@ class SaasBilletAndMailRecoveryTest extends TestCase
         Mail::assertSentCount(2);
     }
 
+    public function test_billet_releases_blocked_tenant_before_confirmation(): void
+    {
+        Carbon::setTestNow('2026-10-26 10:00:00');
+        $this->actingAs($this->user)->get(route('app.dashboard'))->assertRedirect(route('subscription.blocked'));
+
+        // Vence na quarta 28/10; compensação de 3 dias úteis termina na segunda 02/11.
+        $billet = $this->checkout('billet')->assertOk()->assertJsonPath('access_released_until', '2026-11-02')->json();
+
+        $this->actingAs($this->user->fresh())->get(route('app.dashboard'))->assertOk();
+        $this->assertSame('pending', Payment::query()->findOrFail($billet['id'])->status);
+        $this->assertSame('2026-10-16', $this->tenant->refresh()->expires_at->toDateString());
+        $this->assertSame('Liberada até 02/11 (boleto)', $this->tenant->subscriptionLabel());
+
+        // Compensou: renovação normal e direito a nova liberação no próximo ciclo.
+        $this->efiCharges[$billet['payment_id']]['status'] = 'paid';
+        $this->artisan('vetoros:reconcile-saas-payments')->assertSuccessful();
+        Carbon::setTestNow('2026-10-26 10:05:00');
+        $this->artisan('vetoros:reconcile-saas-payments')->assertSuccessful();
+        $this->assertSame(Tenant::SUBSCRIPTION_ACTIVE, $this->tenant->refresh()->subscriptionBucket());
+        $this->assertNull($this->tenant->provisional_access_until);
+    }
+
+    public function test_unpaid_billet_blocks_again_and_a_new_one_does_not_release(): void
+    {
+        Carbon::setTestNow('2026-10-26 10:00:00');
+        $billet = $this->checkout('billet')->assertOk()->json();
+
+        Carbon::setTestNow('2026-11-02 20:00:00');
+        $this->assertSame(Tenant::SUBSCRIPTION_GRACE, $this->tenant->refresh()->subscriptionBucket());
+        Carbon::setTestNow('2026-11-03 10:00:00');
+        $this->assertSame(Tenant::SUBSCRIPTION_BLOCKED, $this->tenant->refresh()->subscriptionBucket());
+
+        $this->efiCharges[$billet['payment_id']]['status'] = 'expired';
+        $this->checkout('billet')->assertOk()->assertJsonPath('access_released_until', null);
+        $this->actingAs($this->user->fresh())->get(route('app.dashboard'))->assertRedirect(route('subscription.blocked'));
+    }
+
+    public function test_pix_does_not_release_before_confirmation(): void
+    {
+        Carbon::setTestNow('2026-10-26 10:00:00');
+        $this->checkout('pix')->assertOk()->assertJsonPath('access_released_until', null);
+        $this->assertSame(Tenant::SUBSCRIPTION_BLOCKED, $this->tenant->refresh()->subscriptionBucket());
+    }
+
     public function test_invoice_email_shows_how_it_was_paid(): void
     {
         $payment = $this->paidPlanPayment(['method' => 'billet', 'paid_at' => '2026-10-15 02:30:00']);

@@ -33,7 +33,8 @@ use Illuminate\Validation\ValidationException;
  * e concilia a transação externa (`payments`, gateway `efi`) e aplica o resultado pelo motor existente.
  *
  * Regras de segurança:
- * - O tenant nunca é liberado pela resposta do navegador: toda confirmação é lida da API da Efí.
+ * - Nenhuma quitação vem da resposta do navegador: toda confirmação é lida da API da Efí. O boleto pedido pelo
+ *   cliente só libera o acesso por prazo curto (releaseForBillet); a cobrança segue em aberto.
  * - Uma transação pendente válida do mesmo alvo é reutilizada (inclusive o Pix do próprio Bolix), o
  *   que impede cobrar a mesma competência duas vezes.
  * - Sem Efí homologada não há cobrança externa: a criação é bloqueada com mensagem administrativa e
@@ -48,6 +49,9 @@ class SaasPaymentService
     private const PIX_EXPIRATION_SECONDS = 86400;
 
     private const LATE_BILLET_DAYS = 2;
+
+    /** Dias úteis de acesso depois do vencimento do boleto, para o banco compensar. */
+    private const BILLET_CLEARING_WEEKDAYS = 3;
 
     public function __construct(
         private readonly SaasContractService $contracts,
@@ -240,6 +244,40 @@ class SaasPaymentService
                     'pix_qr_image' => $data['pix']['qrcode_image'] ?? null,
                 ],
                 'raw_response' => $data,
+            ]);
+        });
+    }
+
+    /** Boleto pedido pelo cliente: emite (ou reaproveita) e libera o acesso enquanto compensa. */
+    public function billetWithRelease(SaasPaymentTarget $target): Payment
+    {
+        $payment = $this->billet($target);
+        $this->releaseForBillet($payment);
+
+        return $payment;
+    }
+
+    /**
+     * Acesso sem esperar a confirmação: vale até o vencimento do boleto mais a compensação. Uma liberação por
+     * ciclo: só há outra depois que a assinatura é estendida (Tenant::booted), senão bastaria gerar boletos
+     * sem pagar. O boleto automático do agendador não libera.
+     */
+    private function releaseForBillet(Payment $payment): void
+    {
+        $until = $payment->due_date->copy()->addWeekdays(self::BILLET_CLEARING_WEEKDAYS);
+
+        DB::transaction(function () use ($payment, $until) {
+            $tenant = Tenant::query()->lockForUpdate()->findOrFail($payment->tenant_id);
+            if ($tenant->provisional_access_until !== null) {
+                return;
+            }
+
+            $tenant->provisional_access_until = $until->toDateString();
+            $tenant->subscription_status = $tenant->persistedSubscriptionStatus();
+            $tenant->save();
+
+            FiscalAdminAudit::record('saas_payment.provisional_release', $tenant->id, $payment, [
+                'payment_id' => $payment->payment_id, 'until' => $until->toDateString(),
             ]);
         });
     }

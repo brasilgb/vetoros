@@ -15,7 +15,7 @@ final class SubscriptionAlert
 
     public const GRACE_DAYS = 3;
 
-    /** @return array{status: string, expires_at: string, days_until_due: int, days_overdue: int, grace_days_left: int, message: string}|null */
+    /** @return array{status: string, expires_at: string, days_until_due: int, days_overdue: int, grace_days_left: int, provisional_until: ?string, message: string}|null */
     public static function for(Tenant $tenant): ?array
     {
         if (! $tenant->expires_at) {
@@ -28,6 +28,7 @@ final class SubscriptionAlert
         $bucket = $tenant->subscriptionBucket();
 
         $status = match (true) {
+            $tenant->onlyProvisionalAccess() => 'billet_clearing',
             $bucket === Tenant::SUBSCRIPTION_GRACE => 'grace_period',
             $bucket === Tenant::SUBSCRIPTION_ACTIVE && $days === 0 => 'due_today',
             $bucket === Tenant::SUBSCRIPTION_ACTIVE && $days > 0 && $days <= self::DUE_SOON_DAYS => 'due_soon',
@@ -47,7 +48,9 @@ final class SubscriptionAlert
             'days_until_due' => max(0, $days),
             'days_overdue' => $overdue,
             'grace_days_left' => $graceLeft,
+            'provisional_until' => $status === 'billet_clearing' ? $tenant->provisional_access_until->toDateString() : null,
             'message' => match ($status) {
+                'billet_clearing' => 'Acesso liberado enquanto o boleto é compensado.',
                 'grace_period' => 'Sua assinatura venceu. Regularize para evitar bloqueio.',
                 'due_today' => 'Sua assinatura vence hoje.',
                 default => 'Sua assinatura vence em breve.',

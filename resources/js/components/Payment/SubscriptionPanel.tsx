@@ -30,6 +30,7 @@ export type SubscriptionStatus = {
     expires_at: string | null;
     grace_until: string | null;
     days_until_due: number | null;
+    provisional_until?: string | null;
     reason: string | null;
 };
 
@@ -98,7 +99,7 @@ export default function SubscriptionPanel({
                     <dl className="grid grid-cols-2 gap-x-4 gap-y-1">
                         <dt className="text-muted-foreground">Vencimento</dt>
                         <dd className="text-right font-medium">{date(status.expires_at)}</dd>
-                        {(status.state === 'grace' || blocked) && status.grace_until && (
+                        {(status.state === 'grace' || blocked) && status.grace_until && !status.provisional_until && (
                             <>
                                 <dt className="text-muted-foreground">Carência até</dt>
                                 <dd className="text-right font-medium">{date(status.grace_until)}</dd>
@@ -256,7 +257,8 @@ export default function SubscriptionPanel({
 
             {payable && !unavailable && (
                 <p className="text-muted-foreground text-xs">
-                    Pague por Pix, boleto ou cartão. A liberação é automática após a confirmação do banco; não é preciso enviar comprovante.
+                    Pague por Pix, boleto ou cartão. Pix e cartão liberam após a confirmação. O primeiro boleto de cada renovação libera o acesso
+                    enquanto compensa. Não é preciso enviar comprovante.
                 </p>
             )}
         </div>

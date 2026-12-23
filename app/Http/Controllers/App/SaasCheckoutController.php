@@ -17,7 +17,8 @@ use Illuminate\Support\Facades\Log;
  * Checkout da assinatura SaaS pela Efí (VETOR-SAAS-EFI-02): Pix, boleto/Bolix, cartão avulso e
  * recorrência no cartão. O tenant só escolhe o meio; o valor vem da cobrança do contrato ou do plano.
  * Os dados do cartão são tokenizados no navegador pela biblioteca da Efí: aqui chega só o token.
- * Nenhuma resposta daqui libera o acesso: a liberação vem da confirmação consultada na API.
+ * A quitação vem só da confirmação consultada na API. O boleto pedido pelo cliente libera o acesso por prazo
+ * curto enquanto compensa (SaasPaymentService::releaseForBillet).
  */
 class SaasCheckoutController extends Controller
 {
@@ -75,7 +76,7 @@ class SaasCheckoutController extends Controller
 
     public function billet(Request $request): JsonResponse
     {
-        return $this->respond(fn (Tenant $tenant) => $this->payments->billet($this->payments->targetFor($tenant, $request->integer('plan_id') ?: null)));
+        return $this->respond(fn (Tenant $tenant) => $this->payments->billetWithRelease($this->payments->targetFor($tenant, $request->integer('plan_id') ?: null)));
     }
 
     public function card(Request $request): JsonResponse
@@ -179,6 +180,7 @@ class SaasCheckoutController extends Controller
     {
         $details = $payment->details ?? [];
         $image = $details['pix_qr_image'] ?? null;
+        $tenant = $payment->method === SaasPaymentSetting::METHOD_BILLET && $payment->isPending() ? $payment->tenant : null;
 
         return [
             'id' => $payment->id,
@@ -194,6 +196,7 @@ class SaasCheckoutController extends Controller
             'qr_code' => is_string($image) && str_starts_with($image, 'data:image/png;base64,') ? substr($image, 22) : null,
             'qr_code_image' => is_string($image) && str_starts_with($image, 'data:image/') ? $image : null,
             'qr_code_copy_paste' => $details['pix_copy_paste'] ?? null,
+            'access_released_until' => $tenant?->hasProvisionalAccess() ? $tenant->provisional_access_until->toDateString() : null,
             'barcode' => $details['barcode'] ?? null,
             'billet_link' => $details['billet_link'] ?? null,
             'billet_pdf' => $details['billet_pdf'] ?? null,

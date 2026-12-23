@@ -188,7 +188,8 @@ class SubscriptionController extends Controller
             'expires_at' => $expiresAt?->toDateString(),
             'grace_until' => $graceLimit?->copy()->subDay()->toDateString(),
             'days_until_due' => $daysUntilDue,
-            'reason' => match ($state) {
+            'provisional_until' => $tenant->onlyProvisionalAccess() ? $tenant->provisional_access_until->toDateString() : null,
+            'reason' => $tenant->onlyProvisionalAccess() ? 'Acesso liberado até '.$tenant->provisional_access_until->format('d/m/Y').' enquanto o boleto é compensado. Sem a confirmação do banco até lá, o sistema é bloqueado.' : match ($state) {
                 'blocked' => 'O vencimento passou e a carência de 3 dias terminou. Regularize o pagamento para liberar o acesso.',
                 'grace' => 'A assinatura venceu. Durante a carência de 3 dias o acesso continua; depois dela o sistema é bloqueado.',
                 'due_today' => 'A assinatura vence hoje.',

@@ -38,11 +38,24 @@ class Tenant extends Model
 
     protected $casts = [
         'expires_at' => 'datetime',
+        'provisional_access_until' => 'date',
         'last_subscription_notice_sent_at' => 'datetime',
         'automatic_fiscal_emission_enabled' => 'boolean',
         'saas_invoice_enabled' => 'boolean',
         'saas_invoice_enabled_at' => 'datetime',
     ];
+
+    protected static function booted(): void
+    {
+        // Assinatura estendida (pagamento confirmado ou ajuste do RootAdmin): encerra a liberação do boleto e
+        // devolve o direito a uma nova no próximo ciclo.
+        static::updating(function (Tenant $tenant) {
+            $previous = $tenant->getOriginal('expires_at');
+            if ($tenant->isDirty('expires_at') && $previous && (! $tenant->expires_at || $tenant->expires_at->gt($previous))) {
+                $tenant->provisional_access_until = null;
+            }
+        });
+    }
 
     public function plan(): BelongsTo
     {
@@ -142,6 +155,24 @@ class Tenant extends Model
         return Carbon::parse($this->expires_at)->copy()->addDays(3)->startOfDay();
     }
 
+    /** Acesso liberado à espera da compensação de um boleto (SaasPaymentService::releaseForBillet). */
+    public function hasProvisionalAccess(?Carbon $today = null): bool
+    {
+        $today = ($today ?? Carbon::today())->copy()->startOfDay();
+
+        return $this->provisional_access_until !== null && $this->provisional_access_until->gte($today);
+    }
+
+    /** Vencimento e carência já passaram: só a liberação do boleto mantém o acesso. */
+    public function onlyProvisionalAccess(?Carbon $today = null): bool
+    {
+        $today = ($today ?? Carbon::today())->copy()->startOfDay();
+
+        return $this->hasProvisionalAccess($today)
+            && $this->expires_at !== null
+            && $this->expires_at->copy()->startOfDay()->lt($today->copy()->subDays(3));
+    }
+
     public function subscriptionBucket(?Carbon $today = null): string
     {
         $today = ($today ?? Carbon::today())->copy()->startOfDay();
@@ -160,7 +191,7 @@ class Tenant extends Model
             return self::SUBSCRIPTION_GRACE;
         }
 
-        return self::SUBSCRIPTION_BLOCKED;
+        return $this->hasProvisionalAccess($today) ? self::SUBSCRIPTION_GRACE : self::SUBSCRIPTION_BLOCKED;
     }
 
     public function persistedSubscriptionStatus(): string
@@ -175,6 +206,10 @@ class Tenant extends Model
 
     public function subscriptionLabel(): string
     {
+        if ($this->onlyProvisionalAccess()) {
+            return 'Liberada até '.$this->provisional_access_until->format('d/m').' (boleto)';
+        }
+
         return match ($this->subscriptionBucket()) {
             self::SUBSCRIPTION_ACTIVE => 'Ativa',
             self::SUBSCRIPTION_GRACE => 'Em carencia',
@@ -251,6 +286,11 @@ class Tenant extends Model
             -4 => 'blocked',
             default => null,
         };
+
+        // Com o boleto em compensação o acesso continua: não avisar bloqueio.
+        if ($scenario === 'blocked' && $this->onlyProvisionalAccess($today)) {
+            return null;
+        }
 
         if (! $scenario) {
             return null;

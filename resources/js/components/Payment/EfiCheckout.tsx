@@ -34,6 +34,7 @@ type Result = {
     card_mask?: string | null;
     due_date?: string | null;
     expires_at?: string | null;
+    access_released_until?: string | null;
     error?: string | null;
 };
 
@@ -285,7 +286,7 @@ export default function EfiCheckout({
                     <p className="font-medium text-amber-900">
                         Aguardando pagamento · {isBillet ? 'boleto gerado, aguardando compensação.' : isCard ? 'cartão em análise.' : 'Pix gerado.'}
                     </p>
-                    <p className="text-sm text-amber-800">A liberação é automática quando o banco confirmar. Não é preciso enviar comprovante.</p>
+                    <p className="text-sm text-amber-800">A baixa é automática quando o banco confirmar. Não é preciso enviar comprovante.</p>
                     {!isBillet && result.expires_at && <p className="mt-1 text-xs text-amber-800">Válido até {formatDateTime(result.expires_at)}.</p>}
                     {isBillet && result.due_date && (
                         <p className="mt-1 text-xs text-amber-800">
@@ -293,6 +294,17 @@ export default function EfiCheckout({
                         </p>
                     )}
                 </div>
+                {isBillet && result.access_released_until && (
+                    <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-emerald-900" role="status">
+                        <p className="font-medium">
+                            Acesso liberado até {new Date(`${result.access_released_until}T12:00:00`).toLocaleDateString('pt-BR')}
+                        </p>
+                        <p className="text-sm">Pague o boleto até o vencimento para não perder o acesso.</p>
+                        <a href={route('app.dashboard')} className="mt-2 inline-block text-sm font-semibold underline">
+                            Acessar o sistema
+                        </a>
+                    </div>
+                )}
                 {notice && <p className="rounded bg-sky-50 p-2 text-sm text-sky-800">{notice}</p>}
                 {error && (
                     <p role="alert" className="rounded bg-red-50 p-2 text-sm text-red-600">
